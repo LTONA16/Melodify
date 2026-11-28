@@ -38,7 +38,7 @@ La complejidad es estándar: el dominio está acotado, el servicio ya tiene aute
 
 ### FR3 — Obras y opiniones
 
-- **FR3.1** Una obra se identifica por su tipo —`cancion`, `album` o `artista`— y un ID externo opaco de Spotify guardado como texto. Criterio: se conservan mayúsculas, ceros a la izquierda y longitud exacta del ID; el backend no consulta Spotify ni guarda metadatos ni tokens.
+- **FR3.1** Una obra se identifica por su tipo —`cancion`, `album` o `artista`— y un ID externo opaco de Spotify guardado como texto. Criterio: se conservan mayúsculas, ceros a la izquierda y longitud exacta del ID; el backend no consulta Spotify ni guarda tokens. **Enmienda 2026-11-28 (Domain Design, Q2-A):** el servicio guarda el título y el artista que envía el cliente como caché de presentación de la obra, escrita al publicar la primera opinión y no reescrita después.
 - **FR3.2** Una cuenta autenticada puede publicar una opinión con valoración de 0.5 a 5 en pasos de 0.5 y reseña de 1 a 2000 caracteres, sin texto solo en blanco. Criterio: solo existe una opinión por autor y obra; un duplicado se rechaza con conflicto y mensaje en español.
 - **FR3.3** La cuenta autenticada puede editar su propia opinión respetando las mismas reglas de valoración y reseña. Criterio: autor y fecha de creación no cambian; otra cuenta no puede editarla.
 - **FR3.4** Toda cuenta autenticada puede leer una opinión individual y las opiniones asociadas a una obra. Criterio: las respuestas devuelven autor, obra, valoración, reseña y fechas, sin secretos.
@@ -48,7 +48,7 @@ La complejidad es estándar: el dominio está acotado, el servicio ya tiene aute
 ### FR4 — Feed y actividad
 
 - **FR4.1** El feed es global: todas las cuentas autenticadas ven todas las opiniones publicadas. Criterio: la opinión creada en el dispositivo A aparece en el dispositivo B aunque B no siga a A.
-- **FR4.2** La actividad de una cuenta muestra sus acciones públicas: publicación, edición, me gusta, comentario, seguimiento y dejar de seguir. Criterio: solo se muestran acciones de la cuenta consultada y ninguna acción privada.
+- **FR4.2** La actividad de una cuenta muestra sus acciones públicas: publicación, edición, me gusta, comentario y seguimiento. Criterio: solo se muestran acciones de la cuenta consultada y ninguna acción privada. **Enmienda 2026-11-28 (Domain Design, Q3):** la actividad no muestra los «dejar de seguir»; las ediciones sí se muestran.
 - **FR4.3** Feed y actividad usan paginación por cursor con 20 elementos por defecto y 50 como máximo. Criterio: el orden es de más reciente a más antiguo y los empates se resuelven por ID de forma estable; un cursor inválido devuelve error de campo en español.
 - **FR4.4** Una lista vacía, una lista en carga y una lista con error son estados distintos. Criterio: la respuesta vacía dice que todavía no hay contenido; el error dice qué pasó y ofrece «Reintentar» en la app.
 

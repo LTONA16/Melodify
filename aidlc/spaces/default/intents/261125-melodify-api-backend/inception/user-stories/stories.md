@@ -155,7 +155,7 @@
 - **Requisitos**: FR4.2, FR4.3, FR4.4.
 - **Dependencias**: US3.1, US4.1, US4.2, US6.1.
 - **Criterios de aceptación**:
-  - **AC5.2.1**: Dado una cuenta consultada, cuando veo su actividad, entonces aparecen solo publicación, edición, me gusta, comentario, seguimiento y dejar de seguir de esa cuenta.
+  - **AC5.2.1**: Dado una cuenta consultada, cuando veo su actividad, entonces aparecen solo publicación, edición, me gusta, comentario y seguimiento de esa cuenta. **Enmienda 2026-11-28 (Domain Design, Q3):** no aparecen los «dejar de seguir»; las ediciones sí aparecen.
   - **AC5.2.2**: Dado una acción privada o de otra cuenta, cuando consulto la actividad, entonces esa acción no aparece.
   - **AC5.2.3**: Dado un histórico largo, cuando pagino, entonces uso el mismo cursor, orden por fecha e ID y estados vacío/error del feed.
 - **INVEST**: Independiente del feed; valiosa para transparencia social; estimable por seis tipos de acción; verificable con exclusiones y paginación; negociable en el formato de agrupación de actividad.
