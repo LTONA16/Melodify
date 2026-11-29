@@ -5,6 +5,7 @@ import { Prisma, type PrismaClient, type User } from "@prisma/client";
 import type { SessionView, UserView } from "@melodify/contracts";
 
 import { ApiError } from "../../lib/errors";
+import { normalizeHandle } from "../../lib/handle";
 import { hashPassword, verifyPassword } from "../../lib/passwords";
 import { addDays, generateRefreshToken, hashRefreshToken } from "../../lib/tokens";
 
@@ -73,10 +74,6 @@ let dummyPasswordHash: Promise<string> | null = null;
 function getDummyPasswordHash(): Promise<string> {
   dummyPasswordHash ??= hashPassword("melodify-timing-equalizer");
   return dummyPasswordHash;
-}
-
-function normalizeHandle(handle: string): string {
-  return handle.trim().toLowerCase();
 }
 
 function toUserView(user: User): UserView {

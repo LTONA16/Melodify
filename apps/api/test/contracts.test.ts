@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   apiErrorBodySchema,
+  authorDetailViewSchema,
+  authorViewSchema,
+  followingListSchema,
+  handleParamsSchema,
   handleSchema,
   healthResponseSchema,
   isoTimestampSchema,
@@ -10,6 +14,7 @@ import {
   passwordSchema,
   registerBodySchema,
   sessionViewSchema,
+  toggleFollowResultSchema,
   userViewSchema,
 } from "@melodify/contracts/schemas";
 
@@ -178,5 +183,59 @@ describe("userViewSchema y sessionViewSchema", () => {
         expiresIn: 0,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("las vistas de perfiles y seguimientos", () => {
+  const author = {
+    authorId: "u-1",
+    displayName: "Lucía Ferrer",
+    handle: "lucia",
+    followedByMe: true,
+  };
+
+  it("aceptan un autor, su perfil y su lista de seguimientos", () => {
+    expect(authorViewSchema.safeParse(author).success).toBe(true);
+    expect(
+      authorDetailViewSchema.safeParse({ ...author, opinionCount: 3, followingCount: 2 }).success,
+    ).toBe(true);
+    expect(
+      followingListSchema.safeParse({
+        authorId: "u-1",
+        followingCount: 1,
+        following: [author],
+      }).success,
+    ).toBe(true);
+  });
+
+  it("rechazan un contador negativo y un `followedByMe` que no es booleano", () => {
+    expect(
+      authorDetailViewSchema.safeParse({ ...author, opinionCount: -1, followingCount: 0 }).success,
+    ).toBe(false);
+    expect(authorViewSchema.safeParse({ ...author, followedByMe: "sí" }).success).toBe(false);
+  });
+
+  it("aceptan el resultado de seguir y exigen los dos contadores", () => {
+    expect(
+      toggleFollowResultSchema.safeParse({
+        authorId: "u-1",
+        followedByMe: true,
+        followerCount: 1,
+        viewerFollowingCount: 4,
+      }).success,
+    ).toBe(true);
+    expect(
+      toggleFollowResultSchema.safeParse({
+        authorId: "u-1",
+        followedByMe: true,
+        followerCount: 1,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validan el handle de la ruta con la misma regla que el registro", () => {
+    expect(handleParamsSchema.safeParse({ handle: "Demo_User" }).success).toBe(true);
+    expect(handleParamsSchema.safeParse({ handle: "ab" }).success).toBe(false);
+    expect(handleParamsSchema.safeParse({ handle: "con-guion" }).success).toBe(false);
   });
 });

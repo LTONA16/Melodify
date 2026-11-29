@@ -9,11 +9,18 @@ import { defineConfig } from "vitest/config";
  * El suelo de cobertura se mide sobre `src/**` y excluye el arranque
  * (`src/server.ts`): abrir un puerto no es una unidad que se pueda probar sin
  * levantar el proceso entero, y su contenido es cableado.
+ *
+ * Los archivos de prueba van **en serie**: todos comparten la misma base de
+ * pruebas (`melodify_test`) y cada uno la vacía en su `beforeEach`. En paralelo,
+ * el `clearDatabase` de un archivo borra las filas que otro acaba de escribir y
+ * el fallo aparece como una clave foránea rota, no como el solapamiento que es.
+ * Cada archivo tarda segundos; la claridad vale más que el ahorro.
  */
 export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    fileParallelism: false,
     globalSetup: ["test/helpers/global-setup.ts"],
     env: { NODE_ENV: "test" },
     testTimeout: 20000,

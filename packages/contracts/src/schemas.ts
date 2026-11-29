@@ -102,3 +102,38 @@ export const sessionViewSchema = z.object({
   refreshToken: z.string().min(1),
   expiresIn: z.number().int().positive(),
 });
+
+/**
+ * Un autor tal como lo pinta una tarjeta: `followedByMe` se calcula contra
+ * quien mira, así que nunca es un dato guardado.
+ */
+export const authorViewSchema = z.object({
+  authorId: z.string().min(1),
+  displayName: z.string().min(1),
+  handle: z.string().min(1),
+  followedByMe: z.boolean(),
+});
+
+export const authorDetailViewSchema = authorViewSchema.extend({
+  opinionCount: z.number().int().nonnegative(),
+  followingCount: z.number().int().nonnegative(),
+});
+
+export const followingListSchema = z.object({
+  authorId: z.string().min(1),
+  followingCount: z.number().int().nonnegative(),
+  following: z.array(authorViewSchema),
+});
+
+export const toggleFollowResultSchema = z.object({
+  authorId: z.string().min(1),
+  followedByMe: z.boolean(),
+  followerCount: z.number().int().nonnegative(),
+  viewerFollowingCount: z.number().int().nonnegative(),
+});
+
+/**
+ * El `handle` en la ruta se valida con la misma regla que al registrarse: un
+ * valor que no puede existir se rechaza antes de tocar la base de datos.
+ */
+export const handleParamsSchema = z.object({ handle: handleSchema });

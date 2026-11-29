@@ -14,10 +14,12 @@ import { loggerOptions } from "./lib/logger";
 import { authRoutes } from "./modules/auth/routes";
 import { healthRoutes } from "./modules/health/routes";
 import { meRoutes } from "./modules/me/routes";
+import { userRoutes } from "./modules/users/routes";
 import { registerAuth } from "./plugins/auth";
 import { registerErrorHandling } from "./plugins/errors";
 import { registerOpenApi } from "./plugins/openapi";
 import { registerPrisma } from "./plugins/prisma";
+import { registerUsers } from "./plugins/users";
 import { API_VERSION } from "./version";
 
 /**
@@ -58,6 +60,7 @@ export function buildApp(options: BuildAppOptions) {
   registerErrorHandling(app);
   registerPrisma(app, { client: options.prisma });
   registerAuth(app, env);
+  registerUsers(app);
 
   if (docs) {
     registerOpenApi(app, API_VERSION);
@@ -78,6 +81,7 @@ export function buildApp(options: BuildAppOptions) {
   app.register(healthRoutes, { prefix: "/api/v1" });
   app.register(authRoutes, { prefix: "/api/v1" });
   app.register(meRoutes, { prefix: "/api/v1" });
+  app.register(userRoutes, { prefix: "/api/v1" });
 
   return app;
 }
