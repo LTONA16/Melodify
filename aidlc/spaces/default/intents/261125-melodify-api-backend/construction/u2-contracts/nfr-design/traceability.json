@@ -1,0 +1,128 @@
+{
+  "stage": "nfr-design",
+  "unit": "u2-contracts",
+  "upstream_ids": [
+    "NFR1.1",
+    "NFR1.2",
+    "NFR1.3",
+    "NFR1.4",
+    "NFR2.1",
+    "NFR2.2",
+    "NFR5.1",
+    "NFR5.2",
+    "NFR5.3",
+    "NFR5.4",
+    "NFR6.1",
+    "NFR7.1",
+    "NFR8.1",
+    "NFR8.2",
+    "NFR8.3",
+    "NFR9.1",
+    "NFR9.2",
+    "NFR9.3",
+    "NFR10.1",
+    "NFR10.2"
+  ],
+  "coverage": [
+    {
+      "id": "NFR1.1",
+      "status": "OK",
+      "target": "Vistas sin secretos; el esquema rechaza campos sensibles (security-design.md §Exposición de datos)"
+    },
+    {
+      "id": "NFR1.2",
+      "status": "OK",
+      "target": "Zod como única fuente de validación; min/max/patrón en RegisterInput, LoginInput, OpinionInput y CommentInput"
+    },
+    {
+      "id": "NFR1.3",
+      "status": "OK",
+      "target": "Root solo tipos y ./schemas runtime; regla de frontera por directorio (logical-components.md §Fronteras)"
+    },
+    {
+      "id": "NFR1.4",
+      "status": "OK",
+      "target": "WorkView.externalId es texto opaco y público; ninguna forma referencia credenciales de Spotify"
+    },
+    {
+      "id": "NFR2.1",
+      "status": "OK",
+      "target": "SessionView expone accessToken, refreshToken, expiresIn y user; sin hash, familia ni revocación"
+    },
+    {
+      "id": "NFR2.2",
+      "status": "OK",
+      "target": "El refresh plano solo aparece en la respuesta que lo emite; renovación y cierre no lo reexponen"
+    },
+    {
+      "id": "NFR5.1",
+      "status": "OK",
+      "target": "WorkView.externalId y OpinionInput.work.externalId son string opaco sin normalización"
+    },
+    {
+      "id": "NFR5.2",
+      "status": "OK",
+      "target": "UserView.handle y AuthorView muestran solo la forma normalizada en minúsculas"
+    },
+    {
+      "id": "NFR5.3",
+      "status": "OK",
+      "target": "Marcas de tiempo ISO 8601 con zona en UserView, SessionView, OpinionView, CommentView, LikeView y ActivityView"
+    },
+    {
+      "id": "NFR5.4",
+      "status": "OK",
+      "target": "Cursor opaco reenviado sin interpretar; empate ordenado por ID estable; nextCursor null = fin"
+    },
+    {
+      "id": "NFR6.1",
+      "status": "OK",
+      "target": "PaginationQuery y CursorPage fijan limit 1–50 con defecto 20; no hay respuestas ilimitadas"
+    },
+    {
+      "id": "NFR7.1",
+      "status": "OK",
+      "target": "HealthResponse expone status (ok/degraded), version y database (up/down) sin datos de cuentas"
+    },
+    {
+      "id": "NFR8.1",
+      "status": "OK",
+      "target": "TypeScript estricto, ESLint con eslint-config-expo y Prettier aplicados al paquete"
+    },
+    {
+      "id": "NFR8.2",
+      "status": "OK",
+      "target": "Zod 4.6.7 única fuente de validación; pruebas con Vitest y cadencia test-after"
+    },
+    {
+      "id": "NFR8.3",
+      "status": "OK",
+      "target": "La cobertura del paquete forma parte de la puerta del equipo; se añaden pruebas de esquema verificables sin rebajar umbrales"
+    },
+    {
+      "id": "NFR9.1",
+      "status": "OK",
+      "target": "Versionado aditivo bajo /api/v1; un cambio incompatible se reserva para /api/v2"
+    },
+    {
+      "id": "NFR9.2",
+      "status": "OK",
+      "target": "Alias userId, workId, workTitle, workArtist y details[] opcionales y transitorios; canónico id, work y field"
+    },
+    {
+      "id": "NFR9.3",
+      "status": "OK",
+      "target": "Paquete consumible desde Expo Go sin módulos nativos; sin staging, nube ni túneles"
+    },
+    {
+      "id": "NFR10.1",
+      "status": "OK",
+      "target": "RegisterInput obliga consentAccepted a true; el esquema rechaza cualquier otro valor"
+    },
+    {
+      "id": "NFR10.2",
+      "status": "OK",
+      "target": "Minimización de datos: UserView no declara correo ni datos internos de sesión"
+    }
+  ]
+}
