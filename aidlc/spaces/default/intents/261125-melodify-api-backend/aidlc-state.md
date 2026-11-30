@@ -8,7 +8,7 @@
 - **Scope**: feature
 - **Start Date**: 2026-11-25T21:25:31Z
 - **State Version**: 8
-- **Active Agent**: aidlc-delivery-agent
+- **Active Agent**: aidlc-architect-agent
 - **Worktree Path**:
 - **Bolt Refs**:
 - **Practices Affirmed Timestamp**: 2026-11-28T02:38:21Z
@@ -34,8 +34,8 @@
 
 ## Execution Plan Summary
 - **Total Stages**: 33
-- **Completed**: 18
-- **In Progress**: delivery-planning
+- **Completed**: 19
+- **In Progress**: functional-design
 
 ## Runtime State
 - **Revision Count**: 0
@@ -43,13 +43,19 @@
 - **Construction Iteration**: unit-major
 - **Construction Execution**: serial
 
+- **Construction Verification Command**: cmd /c "npm run typecheck && npm run lint && npm test"
+
+- **Unit Ownership**: solo
+
+- **Skeleton Stance**: scope-dependent
+
 ## Phase Progress
 <!-- Status values: Pending, Active, Verified, Skipped -->
 
 - **Initialization**: Verified
 - **Ideation**: Verified
-- **Inception**: Active
-- **Construction**: Pending
+- **Inception**: Verified
+- **Construction**: Active
 - **Operation**: Pending
 
 ## Stage Progress
@@ -78,10 +84,10 @@
 - [x] domain-design — EXECUTE
 - [x] units-generation — EXECUTE
 - [x] contract-design — EXECUTE
-- [-] delivery-planning — EXECUTE
+- [x] delivery-planning — EXECUTE
 
 ### CONSTRUCTION PHASE
-- [ ] functional-design — EXECUTE
+- [-] functional-design — EXECUTE
 - [ ] nfr-requirements — EXECUTE
 - [ ] nfr-design — EXECUTE
 - [ ] infrastructure-design — EXECUTE
@@ -99,13 +105,13 @@
 - [ ] feedback-optimization — EXECUTE
 
 ## Current Status
-- **Lifecycle Phase**: INCEPTION
-- **Current Stage**: delivery-planning
-- **Next Stage**: functional-design
+- **Lifecycle Phase**: CONSTRUCTION
+- **Current Stage**: functional-design
+- **Next Stage**: nfr-requirements
 - **Status**: Running
-- **Last Updated**: 2026-11-29T06:23:32Z
+- **Last Updated**: 2026-11-30T04:42:03Z
 
 ## Session Resume Point
-- **Last Completed Stage**: contract-design
-- **Next Action**: Execute Delivery Planning
+- **Last Completed Stage**: delivery-planning
+- **Next Action**: Execute Functional Design
 - **Pending Artifacts**: none

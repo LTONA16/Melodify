@@ -74,4 +74,5 @@ Ejecución **serial**: un Bolt activo a la vez, en este orden (Q2-A). El orden e
 ## Trazabilidad
 
 - Cada Bolt traza a sus Unidades de `unit-of-work.md`, y estas a las historias de `unit-of-work-story-map.md` y a los requisitos de `requirements.md`.
+- Los componentes de `inception/domain-design/components.md` se reparten sin dejar bloques huérfanos: B1 (U1) crea la persistencia que sostienen `AccountComponent`, `OpinionComponent`, `EngagementComponent` y `FollowComponent`, y (U2) publica `ContractsComponent`; B2 (U3) implementa `AccountComponent`, la parte de publicación, lectura y feed de `OpinionComponent` y `HttpApiComponent`; B3 (U4) completa `EngagementComponent`, `FollowComponent`, `ActivityComponent` y el resto de `OpinionComponent`; B4 (U5) implementa `MobileClientComponent`.
 - U1 y U2 no tienen historia propia: son habilitadoras y se justifican por las unidades que las consumen.
