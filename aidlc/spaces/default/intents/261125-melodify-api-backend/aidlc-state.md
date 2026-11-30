@@ -43,11 +43,29 @@
 - **Construction Iteration**: unit-major
 - **Construction Execution**: serial
 
-- **Construction Verification Command**: cmd /c "npm run typecheck && npm run lint && npm test"
+- **Construction Verification Command**: npm run typecheck && npm run lint && npm test && npm --workspace @melodify/api exec vitest run --coverage
 
 - **Unit Ownership**: solo
 
 - **Skeleton Stance**: scope-dependent
+
+
+
+
+
+
+
+
+
+
+
+
+
+- **Active Unit**: u2-contracts
+
+- **Unit Stage**: functional-design
+
+- **Unit State**: in-progress
 
 ## Phase Progress
 <!-- Status values: Pending, Active, Verified, Skipped -->
@@ -109,7 +127,9 @@
 - **Current Stage**: functional-design
 - **Next Stage**: nfr-requirements
 - **Status**: Running
-- **Last Updated**: 2026-11-30T04:42:03Z
+- **Last Updated**: 2026-11-30T07:36:16Z
+
+- **Construction Autonomy Mode**: autonomous
 
 ## Session Resume Point
 - **Last Completed Stage**: delivery-planning

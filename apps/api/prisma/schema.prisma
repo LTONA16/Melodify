@@ -3,21 +3,25 @@
 // Reglas que el esquema hace cumplir y no se pueden dejar al código:
 // - Una persona opina **una vez por obra**: `@@unique([authorId, workId])`.
 // - Un «me gusta» no se duplica: la clave primaria es el par (opinión, persona).
+// - Un comentario con clave de idempotencia es único por autor y opinión; sin
+//   clave, PostgreSQL permite varios `NULL` y los comentarios legítimos conviven.
 // - Nadie se sigue a sí mismo: la restricción CHECK vive en la migración
-//   inicial (`follows_no_self`), porque Prisma no modela CHECK.
-// - La valoración es un entero de 1 a 5: CHECK `opinions_rating_range`, también
-//   en la migración.
+//   (`follows_no_self`), porque Prisma no modela CHECK.
+// - La valoración se persiste en décimas enteras de 5 a 50 (0.5 a 5.0): el CHECK
+//   `opinions_rating_range` también vive en la migración.
+// - `works.type` solo admite `cancion`, `album` y `artista`; su CHECK vive en la
+//   migración, igual que las demás restricciones que Prisma no expresa.
 //
 // Lo que NO hay aquí, y es deliberado:
 // - Tabla de actividad: se deriva de opiniones, likes y comentarios.
 // - `email` ni recuperación de contraseña: minimización de datos en esta versión.
-// - `deletedAt`: en esta versión no se borra contenido.
 // - Nada de Spotify: ni tokens, ni portadas, ni scopes. La app sigue siendo
 //   dueña de su PKCE y el servidor no ve un token de Spotify jamás.
 //
 // El `handle` se guarda en minúsculas y el servicio lo normaliza antes de
 // escribir: así `Demo` y `demo` no pueden coexistir sin depender de una
-// extensión (citext) que complicaría las migraciones.
+// extensión (citext) que complicaría las migraciones. La unicidad de base opera
+// sobre el valor ya normalizado, no sobre la entrada original.
 
 generator client {
     provider = "prisma-client-js"
@@ -29,12 +33,15 @@ datasource db {
 }
 
 model User {
-    id           String   @id
-    handle       String   @unique @db.VarChar(24)
-    displayName  String   @db.VarChar(40)
+    id           String    @id
+    handle       String    @unique @db.VarChar(30)
+    displayName  String    @db.VarChar(40)
+    bio          String?
+    avatarUrl    String?
     passwordHash String
-    createdAt    DateTime @default(now())
-    updatedAt    DateTime @updatedAt
+    createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+    updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+    deletedAt    DateTime? @db.Timestamptz(3)
 
     opinions      Opinion[]
     comments      Comment[]
@@ -42,6 +49,7 @@ model User {
     following     Follow[]       @relation("Follower")
     followers     Follow[]       @relation("Followee")
     refreshTokens RefreshToken[]
+    consentRecord ConsentRecord?
 
     @@map("users")
 }
@@ -50,11 +58,15 @@ model User {
 // opinión. Es una caché de presentación, no una fuente de verdad: el catálogo
 // real sigue siendo Spotify y lo consulta la app. Una discrepancia posterior no
 // reescribe la fila; se ignora y se registra.
+// `externalId` se guarda sin normalizar para conservar caso, ceros y longitud;
+// `workId` es la composición opaca que expone el contrato y la usa el cliente.
 model Work {
-    workId    String   @id @db.VarChar(128)
-    title     String   @db.VarChar(300)
-    artist    String   @db.VarChar(200)
-    createdAt DateTime @default(now())
+    workId     String   @id @db.VarChar(128)
+    type       String   @db.VarChar(16)
+    externalId String   @db.VarChar(100)
+    title      String   @db.VarChar(300)
+    artist     String   @db.VarChar(200)
+    createdAt  DateTime @default(now()) @db.Timestamptz(3)
 
     opinions Opinion[]
 
@@ -65,30 +77,32 @@ model Opinion {
     id        String   @id
     authorId  String
     workId    String
-    text      String   @db.VarChar(500)
+    text      String   @db.VarChar(2000)
     rating    Int      @db.SmallInt
-    createdAt DateTime @default(now())
-    updatedAt DateTime @updatedAt
+    createdAt DateTime @default(now()) @db.Timestamptz(3)
+    updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
     author   User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
     work     Work      @relation(fields: [workId], references: [workId], onDelete: Restrict)
     likes    Like[]
     comments Comment[]
 
-    // Los tres índices son los tres recorridos reales: las opiniones de una
-    // obra, las de un autor y el feed global. Todos desempatan por `id` para
-    // que el cursor por keyset no repita ni salte filas.
+    // Los tres índices por `createdAt` son los recorridos reales: las opiniones
+    // de una obra, las de un autor y el feed global. Todos desempatan por `id`
+    // para que el cursor por keyset no repita ni salte filas. El cuarto sirve la
+    // actividad de una cuenta, donde una edición se ordena por `updatedAt`.
     @@unique([authorId, workId])
     @@index([workId, createdAt(sort: Desc), id(sort: Desc)])
     @@index([authorId, createdAt(sort: Desc), id(sort: Desc)])
     @@index([createdAt(sort: Desc), id(sort: Desc)])
+    @@index([authorId, updatedAt(sort: Desc), id(sort: Desc)])
     @@map("opinions")
 }
 
 model Like {
     opinionId String
     userId    String
-    createdAt DateTime @default(now())
+    createdAt DateTime @default(now()) @db.Timestamptz(3)
 
     opinion Opinion @relation(fields: [opinionId], references: [id], onDelete: Cascade)
     user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -100,15 +114,17 @@ model Like {
 }
 
 model Comment {
-    id        String   @id
-    opinionId String
-    authorId  String
-    text      String   @db.VarChar(300)
-    createdAt DateTime @default(now())
+    id             String   @id
+    opinionId      String
+    authorId       String
+    text           String   @db.VarChar(1000)
+    createdAt      DateTime @default(now()) @db.Timestamptz(3)
+    idempotencyKey String?
 
     opinion Opinion @relation(fields: [opinionId], references: [id], onDelete: Cascade)
     author  User    @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
+    @@unique([authorId, opinionId, idempotencyKey])
     @@index([opinionId, createdAt, id])
     @@map("comments")
 }
@@ -116,7 +132,7 @@ model Comment {
 model Follow {
     followerId String
     followeeId String
-    createdAt  DateTime @default(now())
+    createdAt  DateTime @default(now()) @db.Timestamptz(3)
 
     follower User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
     followee User @relation("Followee", fields: [followeeId], references: [id], onDelete: Cascade)
@@ -137,13 +153,26 @@ model RefreshToken {
     userId    String
     tokenHash String    @unique @db.VarChar(64)
     familyId  String    @db.VarChar(64)
-    expiresAt DateTime
-    revokedAt DateTime?
-    createdAt DateTime  @default(now())
+    expiresAt DateTime  @db.Timestamptz(3)
+    revokedAt DateTime? @db.Timestamptz(3)
+    createdAt DateTime  @default(now()) @db.Timestamptz(3)
 
     user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
     @@index([familyId])
     @@index([userId])
     @@map("refresh_tokens")
+}
+
+// Evidencia del consentimiento explícito exigido al registrar la cuenta. Viaja
+// en la misma operación lógica que el alta y desaparece con la cuenta.
+model ConsentRecord {
+    id            String   @id
+    userId        String   @unique
+    noticeVersion String   @db.VarChar(64)
+    acceptedAt    DateTime @db.Timestamptz(3)
+
+    user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    @@map("consent_records")
 }

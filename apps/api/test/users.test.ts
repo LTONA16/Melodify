@@ -122,7 +122,13 @@ describe("GET /api/v1/users/:handle", () => {
     const bruno = await createUser("bruno", "Bruno Salas");
 
     await prisma.work.create({
-      data: { workId: "spotify-work-1", title: "Obra", artist: "Artista" },
+      data: {
+        workId: "spotify-work-1",
+        type: "cancion",
+        externalId: "spotify-work-1",
+        title: "Obra",
+        artist: "Artista",
+      },
     });
     await prisma.opinion.create({
       data: {
@@ -130,7 +136,7 @@ describe("GET /api/v1/users/:handle", () => {
         authorId: lucia.userId,
         workId: "spotify-work-1",
         text: "Una opinión",
-        rating: 4,
+        rating: 40,
       },
     });
     await prisma.follow.createMany({
