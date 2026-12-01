@@ -67,9 +67,15 @@
 
 
 
+
+
+
+
+
+
 - **Active Unit**: u2-contracts
 
-- **Unit Stage**: nfr-design
+- **Unit Stage**: code-generation
 
 - **Unit State**: in-progress
 
@@ -133,7 +139,7 @@
 - **Current Stage**: functional-design
 - **Next Stage**: nfr-requirements
 - **Status**: Running
-- **Last Updated**: 2026-11-30T23:11:28Z
+- **Last Updated**: 2026-12-01T04:58:05Z
 
 - **Construction Autonomy Mode**: autonomous
 

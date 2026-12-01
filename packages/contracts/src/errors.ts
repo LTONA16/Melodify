@@ -30,6 +30,19 @@ export interface ApiErrorBody {
   error: {
     code: ApiErrorCode | (string & {});
     message: string;
+    /**
+     * Ruta del campo responsable, en su forma canónica (BR2.1). Sustituye a
+     * `details[]`; convive con él como alias aditivo mientras migran los
+     * consumidores (BR6.3).
+     */
+    field?: string;
+    /** @deprecated alias aditivo de `field`; se retira tras la migración. */
     details?: ApiErrorDetail[];
   };
 }
+
+/**
+ * Nombre canónico del sobre de error. Es el mismo tipo que `ApiErrorBody`, que
+ * se conserva por compatibilidad con el código ya escrito (BR6.3).
+ */
+export type ErrorEnvelope = ApiErrorBody;

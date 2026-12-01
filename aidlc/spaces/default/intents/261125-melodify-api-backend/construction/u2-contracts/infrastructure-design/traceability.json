@@ -1,0 +1,128 @@
+{
+  "stage": "infrastructure-design",
+  "unit": "u2-contracts",
+  "upstream_ids": [
+    "NFR8.4",
+    "NFR8.5",
+    "NFR9.4",
+    "NFR9.5",
+    "NFR1.1",
+    "NFR10.2",
+    "NFR1.2",
+    "NFR1.3",
+    "NFR10.1",
+    "NFR5.1",
+    "NFR6.1",
+    "NFR9.1",
+    "NFR2.1",
+    "NFR2.2",
+    "NFR1.4",
+    "NFR7.1",
+    "NFR9.2",
+    "NFR9.3",
+    "NFR8.1",
+    "NFR8.2"
+  ],
+  "coverage": [
+    {
+      "id": "NFR8.4",
+      "status": "OK",
+      "target": "zod@4.6.7 fijado por el lockfile del workspace; `npm ci` en el CI (cicd-pipeline.md §Etapas)"
+    },
+    {
+      "id": "NFR8.5",
+      "status": "OK",
+      "target": "Regla de lint de frontera en packages/contracts/src/** y `tsc -b` que recompila U3/U4/U5 (cicd-pipeline.md §Correspondencia con C2)"
+    },
+    {
+      "id": "NFR9.4",
+      "status": "OK",
+      "target": "Workspace npm workspaces (packages/*) sin publicación en registro ni despliegue (cicd-pipeline.md §Naturaleza de la entrega)"
+    },
+    {
+      "id": "NFR9.5",
+      "status": "OK",
+      "target": "Frontera raíz (tipos) / ./schemas (runtime) verificada por `tsc -b` y la regla de lint de packages/contracts/src/**"
+    },
+    {
+      "id": "NFR1.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la minimización de datos la implementan las vistas y esquemas en el runtime del servicio y la app, no un recurso desplegable de U2"
+    },
+    {
+      "id": "NFR10.2",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la minimización de datos personales es forma de las vistas, implementada por los consumidores"
+    },
+    {
+      "id": "NFR1.2",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la validación Zod la ejecutan el servicio y la app en su runtime; el CI solo verifica que compila y que las pruebas pasan"
+    },
+    {
+      "id": "NFR1.3",
+      "status": "OK",
+      "target": "Frontera raíz/./schemas verificada por `tsc -b` y la regla de lint de packages/contracts/src/** (cicd-pipeline.md §Etapas)"
+    },
+    {
+      "id": "NFR10.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: `consentAccepted` lo valida el esquema en el runtime del servicio"
+    },
+    {
+      "id": "NFR5.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la opacidad de `externalId` es una decisión de forma de datos, no de despliegue"
+    },
+    {
+      "id": "NFR6.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: los límites de paginación son forma de datos que aplica el servicio en runtime"
+    },
+    {
+      "id": "NFR9.1",
+      "status": "OK",
+      "target": "Revisión de PR para el versionado aditivo bajo /api/v1 y `tsc -b` que compila consumidores en el mismo PR (cicd-pipeline.md §Integración del contrato)"
+    },
+    {
+      "id": "NFR2.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la forma de `SessionView` la emite el servicio; U2 no tiene sesión desplegable"
+    },
+    {
+      "id": "NFR2.2",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: la forma de `SessionView` la emite el servicio; la renovación ocurre en U3"
+    },
+    {
+      "id": "NFR1.4",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: `WorkView.externalId` es forma de datos pública, no una credencial ni un recurso desplegable"
+    },
+    {
+      "id": "NFR7.1",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: `HealthResponse` es forma de datos; la sonda la implementa la superficie HTTP de U3"
+    },
+    {
+      "id": "NFR9.2",
+      "status": "N/A",
+      "target": "Sin recurso de infraestructura: los alias opcionales son una decisión de forma de datos"
+    },
+    {
+      "id": "NFR9.3",
+      "status": "OK",
+      "target": "Sin etapa de deploy en el CI; el paquete es TypeScript puro consumible desde Expo Go y no hay staging, nube ni túnel (cicd-pipeline.md §Estrategia de despliegue)"
+    },
+    {
+      "id": "NFR8.1",
+      "status": "OK",
+      "target": "`npm run typecheck` (tsc -b, strict) y `npm run lint` (eslint) en el CI (cicd-pipeline.md §Etapas)"
+    },
+    {
+      "id": "NFR8.2",
+      "status": "OK",
+      "target": "`npm test` (jest) y Vitest en apps/api en el CI; cadencia test-after (cicd-pipeline.md §Etapas)"
+    }
+  ]
+}

@@ -59,6 +59,11 @@ describe("apiErrorBodySchema", () => {
         },
       }).success,
     ).toBe(true);
+    expect(
+      apiErrorBodySchema.safeParse({
+        error: { code: "validation_failed", message: "Revisa el handle.", field: "handle" },
+      }).success,
+    ).toBe(true);
   });
 
   it("rechaza un error sin mensaje", () => {
@@ -105,7 +110,7 @@ describe("handleSchema", () => {
 
   it("rechaza lo que es demasiado corto, demasiado largo o trae símbolos", () => {
     expect(handleSchema.safeParse("ab").success).toBe(false);
-    expect(handleSchema.safeParse("a".repeat(25)).success).toBe(false);
+    expect(handleSchema.safeParse("a".repeat(31)).success).toBe(false);
     expect(handleSchema.safeParse("con espacio").success).toBe(false);
     expect(handleSchema.safeParse("con-guion").success).toBe(false);
     expect(handleSchema.safeParse("con@arroba").success).toBe(false);
@@ -118,6 +123,7 @@ describe("registerBodySchema", () => {
       handle: "Demo_User",
       displayName: "Demo",
       password: "contrasena-larga",
+      consentAccepted: true,
     });
     expect(result.success).toBe(true);
   });
@@ -128,6 +134,7 @@ describe("registerBodySchema", () => {
         handle: "demo_user",
         displayName: "",
         password: "contrasena-larga",
+        consentAccepted: true,
       }).success,
     ).toBe(false);
     expect(passwordSchema.safeParse("corta").success).toBe(false);
@@ -139,6 +146,7 @@ describe("registerBodySchema", () => {
         handle: "demo_user",
         displayName: "a".repeat(41),
         password: "contrasena-larga",
+        consentAccepted: true,
       }).success,
     ).toBe(false);
   });
@@ -155,6 +163,7 @@ describe("loginBodySchema", () => {
 
 describe("userViewSchema y sessionViewSchema", () => {
   const user = {
+    id: "u-1",
     userId: "u-1",
     handle: "demo_user",
     displayName: "Demo",

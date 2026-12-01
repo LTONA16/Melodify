@@ -42,6 +42,12 @@ export interface RegisterData {
   handle: string;
   displayName: string;
   password: string;
+  /**
+   * El consentimiento llega ya validado como literal `true` por el esquema
+   * compartido. La evidencia se persistirá en U3; el contrato solo garantiza
+   * que la petición no puede omitirlo (BR1.2, NFR10.1).
+   */
+  consentAccepted: boolean;
 }
 
 export interface LoginData {
@@ -78,6 +84,9 @@ function getDummyPasswordHash(): Promise<string> {
 
 function toUserView(user: User): UserView {
   return {
+    // `id` es la forma canónica; `userId` se conserva como alias aditivo para
+    // los consumidores que aún lo leen (BR6.3, NFR9.2).
+    id: user.id,
     userId: user.id,
     handle: user.handle,
     displayName: user.displayName,

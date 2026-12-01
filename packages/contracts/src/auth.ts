@@ -8,11 +8,23 @@
  * suplantar a nadie.
  */
 
-/** La cuenta tal como la ve la app. Nunca incluye el hash de la contraseña. */
+/**
+ * La cuenta tal como la ve la app. Nunca incluye el hash de la contraseña.
+ *
+ * La forma canónica usa `id`; `userId` sobrevive como alias aditivo y opcional
+ * para no romper a los consumidores que ya lo leían (BR6.3, NFR9.2). El código
+ * nuevo escribe `id`.
+ */
 export interface UserView {
-  userId: string;
+  id: string;
+  /** @deprecated alias aditivo de `id`; se retira cuando migren los consumidores. */
+  userId?: string;
   handle: string;
   displayName: string;
+  /** Biografía pública; `null` cuando la cuenta no ha escrito ninguna. */
+  bio?: string | null;
+  /** Referencia de texto a la imagen de perfil; nunca un archivo binario. */
+  avatarUrl?: string | null;
   /** ISO 8601 con zona. */
   createdAt: string;
 }
@@ -30,6 +42,11 @@ export interface RegisterInput {
   handle: string;
   displayName: string;
   password: string;
+  /**
+   * El consentimiento es afirmativo y explícito: el literal `true`, no un
+   * booleano libre. Sin él la petición no es válida (BR1.2, NFR10.1).
+   */
+  consentAccepted: true;
 }
 
 export interface LoginInput {

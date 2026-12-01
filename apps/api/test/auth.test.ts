@@ -19,12 +19,23 @@ const app = buildApp({ env: testEnv(), prisma, logger: false, docs: false });
 const PASSWORD = "contrasena-larga";
 
 async function register(
-  overrides: Partial<{ handle: string; displayName: string; password: string }> = {},
+  overrides: Partial<{
+    handle: string;
+    displayName: string;
+    password: string;
+    consentAccepted: boolean;
+  }> = {},
 ) {
   return app.inject({
     method: "POST",
     url: "/api/v1/auth/register",
-    payload: { handle: "demo_user", displayName: "Demo", password: PASSWORD, ...overrides },
+    payload: {
+      handle: "demo_user",
+      displayName: "Demo",
+      password: PASSWORD,
+      consentAccepted: true,
+      ...overrides,
+    },
   });
 }
 
@@ -67,7 +78,8 @@ describe("POST /api/v1/auth/register", () => {
     const session = response.json() as SessionView;
     expect(session.user.handle).toBe("demo_user");
     expect(session.user.displayName).toBe("Demo");
-    expect(session.user.userId).toEqual(expect.any(String));
+    expect(session.user.id).toEqual(expect.any(String));
+    expect(session.user.userId).toBe(session.user.id);
     expect(session.accessToken.split(".")).toHaveLength(3);
     expect(session.refreshToken.length).toBeGreaterThanOrEqual(40);
     expect(session.expiresIn).toBe(900);
@@ -140,7 +152,7 @@ describe("POST /api/v1/auth/refresh", () => {
 
     const next = response.json() as SessionView;
     expect(next.refreshToken).not.toBe(session.refreshToken);
-    expect(next.user.userId).toBe(session.user.userId);
+    expect(next.user.id).toBe(session.user.id);
 
     const me = await app.inject({
       method: "GET",
@@ -231,7 +243,7 @@ describe("GET /api/v1/me", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      userId: session.user.userId,
+      id: session.user.id,
       handle: "perfil_user",
       displayName: "Demo",
     });
@@ -252,7 +264,7 @@ describe("GET /api/v1/me", () => {
 
   it("rechaza el token de una cuenta que ya no existe", async () => {
     const session = await sessionFor("borrado");
-    await prisma.user.delete({ where: { id: session.user.userId } });
+    await prisma.user.delete({ where: { id: session.user.id } });
 
     const response = await app.inject({
       method: "GET",
@@ -279,14 +291,19 @@ describe("límite de peticiones", () => {
       let last = await limited.inject({
         method: "POST",
         url: "/api/v1/auth/register",
-        payload: { handle: "rate_0", displayName: "Rate", password: PASSWORD },
+        payload: { handle: "rate_0", displayName: "Rate", password: PASSWORD, consentAccepted: true },
       });
 
       for (let index = 1; index <= 20; index += 1) {
         last = await limited.inject({
           method: "POST",
           url: "/api/v1/auth/register",
-          payload: { handle: `rate_${index}`, displayName: "Rate", password: PASSWORD },
+          payload: {
+            handle: `rate_${index}`,
+            displayName: "Rate",
+            password: PASSWORD,
+            consentAccepted: true,
+          },
         });
       }
 

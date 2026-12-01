@@ -18,6 +18,12 @@ export interface Paginated<T> {
   nextCursor: string | null;
 }
 
+/**
+ * Nombre canónico de una página genérica (CTR-003). Es el mismo tipo que
+ * `Paginated<T>`; se conserva el alias para no romper a quien ya lo usa.
+ */
+export type CursorPage<T> = Paginated<T>;
+
 /** El límite por defecto y el máximo que el servidor acepta. */
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 50;
