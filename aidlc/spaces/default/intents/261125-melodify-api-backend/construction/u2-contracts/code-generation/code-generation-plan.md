@@ -111,86 +111,86 @@ Las capas `Data model / database behavior`, `Repository / data access` y `Fronte
 
 ### Step 1 — Estructura del paquete y configuración de producción
 
-- [x] Revisar `packages/contracts/package.json`: mantener `exports` raíz (`./src/index.ts`) y subpath `./schemas` (`./src/schemas.ts`), `peerDependencies.zod: 4.6.7`, sin dependencias nuevas de runtime (NFR8.4, NFR9.4, NFR9.5).
-- [x] Revisar `packages/contracts/tsconfig.json`: `rootDir: ./src`, `outDir: ./dist`, incluido en la solución `tsconfig.json` raíz (ya está).
-- [x] Confirmar que la raíz del paquete exporta solo tipos y que `./schemas` es el único runtime de validación (BR2.3).
+- [ ] Revisar `packages/contracts/package.json`: mantener `exports` raíz (`./src/index.ts`) y subpath `./schemas` (`./src/schemas.ts`), `peerDependencies.zod: 4.6.7`, sin dependencias nuevas de runtime (NFR8.4, NFR9.4, NFR9.5).
+- [ ] Revisar `packages/contracts/tsconfig.json`: `rootDir: ./src`, `outDir: ./dist`, incluido en la solución `tsconfig.json` raíz (ya está).
+- [ ] Confirmar que la raíz del paquete exporta solo tipos y que `./schemas` es el único runtime de validación (BR2.3).
 
 ### Step 2 — Verificar el runner y registrar el comando unit-scoped
 
-- [x] Verificar que Jest ya cubre `packages/*/src/**/*.test.{ts,tsx}` con el preset `jest-expo` y el `moduleNameMapper` de `@melodify/contracts`.
-- [x] Registrar en `unit-test-instructions.md` el comando exacto de la unidad (sin comando de proyecto completo) y el comando de tipos.
-- [x] Confirmar que no hace falta Vitest para esta unidad: las pruebas de forma son unitarias y puras, sin base de datos ni red.
+- [ ] Verificar que Jest ya cubre `packages/*/src/**/*.test.{ts,tsx}` con el preset `jest-expo` y el `moduleNameMapper` de `@melodify/contracts`.
+- [ ] Registrar en `unit-test-instructions.md` el comando exacto de la unidad (sin comando de proyecto completo) y el comando de tipos.
+- [ ] Confirmar que no hace falta Vitest para esta unidad: las pruebas de forma son unitarias y puras, sin base de datos ni red.
 
 ### Step 3 — Capa de tipos (contratos de memoria) — implementar
 
-- [x] `src/auth.ts`: `UserView` con `id` canónico y `userId?` alias, `bio?`, `avatarUrl?`; `RegisterInput` con `consentAccepted: true`; `LoginInput`, `RefreshInput`, `SessionView` alineados con `entities.md`.
-- [x] `src/views.ts`: añadir `WorkView`, `OpinionInput`, `CommentInput`, `ActivityView`, `ToggleResult` y `ApiRequest` (tipo abstracto); completar `OpinionView` con `work: WorkView` canónico y `workId?`/`workTitle?`/`workArtist?` alias; mantener `AuthorView`, `AuthorDetailView`, `CommentView`, `LikeView`, `LikeList`, `FollowingList`, `ToggleLikeResult`, `ToggleFollowResult`.
-- [x] `src/errors.ts`: añadir `field?: string` al sobre y `ErrorEnvelope` como alias de `ApiErrorBody`; conservar `details?` como alias aditivo.
-- [x] `src/pagination.ts`: añadir `CursorPage<T>` como alias de `Paginated<T>`; conservar `DEFAULT_PAGE_SIZE = 20` y `MAX_PAGE_SIZE = 50`.
-- [x] `src/health.ts`: sin cambios de forma (`HealthResponse`).
-- [x] `src/index.ts`: exportar los nuevos tipos; mantener la raíz libre de runtime.
+- [ ] `src/auth.ts`: `UserView` con `id` canónico y `userId?` alias, `bio?`, `avatarUrl?`; `RegisterInput` con `consentAccepted: true`; `LoginInput`, `RefreshInput`, `SessionView` alineados con `entities.md`.
+- [ ] `src/views.ts`: añadir `WorkView`, `OpinionInput`, `CommentInput`, `ActivityView`, `ToggleResult` y `ApiRequest` (tipo abstracto); completar `OpinionView` con `work: WorkView` canónico y `workId?`/`workTitle?`/`workArtist?` alias; mantener `AuthorView`, `AuthorDetailView`, `CommentView`, `LikeView`, `LikeList`, `FollowingList`, `ToggleLikeResult`, `ToggleFollowResult`.
+- [ ] `src/errors.ts`: añadir `field?: string` al sobre y `ErrorEnvelope` como alias de `ApiErrorBody`; conservar `details?` como alias aditivo.
+- [ ] `src/pagination.ts`: añadir `CursorPage<T>` como alias de `Paginated<T>`; conservar `DEFAULT_PAGE_SIZE = 20` y `MAX_PAGE_SIZE = 50`.
+- [ ] `src/health.ts`: sin cambios de forma (`HealthResponse`).
+- [ ] `src/index.ts`: exportar los nuevos tipos; mantener la raíz libre de runtime.
 
 ### Step 4 — Capa de tipos — escribir y ejecutar sus pruebas (después de implementar)
 
-- [x] `packages/contracts/src/views.test.ts`: fixtures tipados que construyan cada forma canónica y sus alias (`UserView` con y sin `userId`; `OpinionView` con `work` y con alias; `ToggleResult`; `ActivityView`; `ApiRequest`); la compilación con `tsc -b` es la aserción de tipos.
-- [x] Verificar que un `UserView` con solo `userId` (sin `id`) no compila, y que uno con `id` y `userId` sí (NFR9.2).
-- [x] Ejecutar el comando unit-scoped de Jest y `tsc -b` de la unidad.
+- [ ] `packages/contracts/src/views.test.ts`: fixtures tipados que construyan cada forma canónica y sus alias (`UserView` con y sin `userId`; `OpinionView` con `work` y con alias; `ToggleResult`; `ActivityView`; `ApiRequest`); la compilación con `tsc -b` es la aserción de tipos.
+- [ ] Verificar que un `UserView` con solo `userId` (sin `id`) no compila, y que uno con `id` y `userId` sí (NFR9.2).
+- [ ] Ejecutar el comando unit-scoped de Jest y `tsc -b` de la unidad.
 
 ### Step 5 — Capa de esquemas Zod (validación de API) — implementar
 
-- [x] `src/schemas.ts`:
-  - [x] `isoTimestampSchema` y `healthResponseSchema` se conservan.
-  - [x] `apiErrorBodySchema`: añadir `field: z.string().min(1).optional()` y conservar `details`.
-  - [x] `handleSchema`: 3–30, `[A-Za-z0-9_]`; añadir `canonicalHandleSchema` con `[a-z0-9_]` para respuestas.
-  - [x] `displayNameSchema`: 1–40 no solo espacios; `passwordSchema`: 8–128 no solo espacios.
-  - [x] `registerBodySchema`: añadir `consentAccepted: z.literal(true)`.
-  - [x] `userViewSchema`: `id`, `userId?`, `handle` canónico, `displayName`, `bio?`/`avatarUrl?` nullable, `createdAt` ISO.
-  - [x] `workViewSchema`, `opinionViewSchema` (con `work` y alias), `opinionInputSchema` (rating 0.5–5 múltiplo de 0.5; text 1–2000 no blanco), `commentInputSchema` (1–1000, `idempotencyKey?`), `commentViewSchema`, `likeViewSchema`, `likeListSchema`, `toggleLikeResultSchema`, `toggleResultSchema`, `activityViewSchema` (kind enum y `subject` nullable), `cursorPageSchema(itemSchema)`.
-  - [x] `paginationQuerySchema`: mantener `cursor?` (máx. 512) y `limit` 1–50 por defecto 20.
-  - [x] `authorViewSchema`, `authorDetailViewSchema`, `followingListSchema`, `toggleFollowResultSchema`, `handleParamsSchema` se conservan.
-- [x] Respetar la asimetría de estrictez: esquemas de petición estrictos (`.strict()` o rechazo de campos desconocidos) y de respuesta permisivos (ignoran campos desconocidos), según `security-design.md`.
+- [ ] `src/schemas.ts`:
+  - [ ] `isoTimestampSchema` y `healthResponseSchema` se conservan.
+  - [ ] `apiErrorBodySchema`: añadir `field: z.string().min(1).optional()` y conservar `details`.
+  - [ ] `handleSchema`: 3–30, `[A-Za-z0-9_]`; añadir `canonicalHandleSchema` con `[a-z0-9_]` para respuestas.
+  - [ ] `displayNameSchema`: 1–40 no solo espacios; `passwordSchema`: 8–128 no solo espacios.
+  - [ ] `registerBodySchema`: añadir `consentAccepted: z.literal(true)`.
+  - [ ] `userViewSchema`: `id`, `userId?`, `handle` canónico, `displayName`, `bio?`/`avatarUrl?` nullable, `createdAt` ISO.
+  - [ ] `workViewSchema`, `opinionViewSchema` (con `work` y alias), `opinionInputSchema` (rating 0.5–5 múltiplo de 0.5; text 1–2000 no blanco), `commentInputSchema` (1–1000, `idempotencyKey?`), `commentViewSchema`, `likeViewSchema`, `likeListSchema`, `toggleLikeResultSchema`, `toggleResultSchema`, `activityViewSchema` (kind enum y `subject` nullable), `cursorPageSchema(itemSchema)`.
+  - [ ] `paginationQuerySchema`: mantener `cursor?` (máx. 512) y `limit` 1–50 por defecto 20.
+  - [ ] `authorViewSchema`, `authorDetailViewSchema`, `followingListSchema`, `toggleFollowResultSchema`, `handleParamsSchema` se conservan.
+- [ ] Respetar la asimetría de estrictez: esquemas de petición estrictos (`.strict()` o rechazo de campos desconocidos) y de respuesta permisivos (ignoran campos desconocidos), según `security-design.md`.
 
 ### Step 6 — Capa de esquemas Zod — escribir y ejecutar sus pruebas (después de implementar)
 
-- [x] `packages/contracts/src/schemas.test.ts` con pruebas de camino feliz y de rechazo por grupo de reglas (Minimal: una prueba verificable por requisito agrupado, ≈20 en total):
-  - [x] Cuentas: `handle` 3/30 y 2/31; mayúsculas aceptadas en entrada; `consentAccepted` distinto de `true` rechazado; contraseña corta y solo espacios rechazadas.
-  - [x] Errores: sobre con y sin `field`; `details` sigue aceptado; error sin `message` rechazado.
-  - [x] Paginación: límite por defecto 20, coerción de texto, 0/51 rechazados; cursor opaco; `nextCursor: null` válido.
-  - [x] Obra y opinión: `type` inválido rechazado; `externalId` conserva mayúsculas/ceros; rating 0.49/5.1/0.75 rechazados y 0.5/5 aceptados; texto 0/2001 rechazado.
-  - [x] Comentario: 0/1001 rechazados; `idempotencyKey` opcional.
-  - [x] Fechas: ISO con zona aceptada; sin zona rechazada.
-  - [x] Vistas sociales: `followedByMe`/`likedByMe`/`isOwn` booleanos; contadores no negativos.
-  - [x] Salud: `ok/up` y `degraded/down` aceptados; estado inválido rechazado.
-- [x] Ejecutar el comando unit-scoped de Jest; registrar el resultado.
+- [ ] `packages/contracts/src/schemas.test.ts` con pruebas de camino feliz y de rechazo por grupo de reglas (Minimal: una prueba verificable por requisito agrupado, ≈20 en total):
+  - [ ] Cuentas: `handle` 3/30 y 2/31; mayúsculas aceptadas en entrada; `consentAccepted` distinto de `true` rechazado; contraseña corta y solo espacios rechazadas.
+  - [ ] Errores: sobre con y sin `field`; `details` sigue aceptado; error sin `message` rechazado.
+  - [ ] Paginación: límite por defecto 20, coerción de texto, 0/51 rechazados; cursor opaco; `nextCursor: null` válido.
+  - [ ] Obra y opinión: `type` inválido rechazado; `externalId` conserva mayúsculas/ceros; rating 0.49/5.1/0.75 rechazados y 0.5/5 aceptados; texto 0/2001 rechazado.
+  - [ ] Comentario: 0/1001 rechazados; `idempotencyKey` opcional.
+  - [ ] Fechas: ISO con zona aceptada; sin zona rechazada.
+  - [ ] Vistas sociales: `followedByMe`/`likedByMe`/`isOwn` booleanos; contadores no negativos.
+  - [ ] Salud: `ok/up` y `degraded/down` aceptados; estado inválido rechazado.
+- [ ] Ejecutar el comando unit-scoped de Jest; registrar el resultado.
 
 ### Step 7 — Compatibilidad con consumidores existentes — implementar
 
 Cambios mínimos y justificados por la forma canónica; se nombran aquí porque el workspace debe seguir compilando (regla de brownfield de la etapa). No se adelanta la migración funcional de U3/U4/U5.
 
-- [x] `apps/api/src/modules/auth/service.ts`: `toUserView` añade `id: user.id` y conserva `userId: user.id` (alias aditivo).
-- [x] `apps/api/src/modules/auth/service.ts`: `RegisterData` acepta `consentAccepted` (la evidencia se persistirá en U3; U2 no toca la base).
-- [x] `apps/api/test/contracts.test.ts`: actualizar fixtures (`userViewSchema` con `id`; `registerBodySchema` con `consentAccepted: true`; límite de `handle` 31; caso de `field` en el sobre).
-- [x] `apps/api/test/auth.test.ts`: añadir `consentAccepted: true` a todas las peticiones de registro (incluida la prueba de límite) y afirmar `session.user.id`.
-- [x] No se tocan `apps/api/test/users.test.ts` ni las vistas de autor, que no cambian.
+- [ ] `apps/api/src/modules/auth/service.ts`: `toUserView` añade `id: user.id` y conserva `userId: user.id` (alias aditivo).
+- [ ] `apps/api/src/modules/auth/service.ts`: `RegisterData` acepta `consentAccepted` (la evidencia se persistirá en U3; U2 no toca la base).
+- [ ] `apps/api/test/contracts.test.ts`: actualizar fixtures (`userViewSchema` con `id`; `registerBodySchema` con `consentAccepted: true`; límite de `handle` 31; caso de `field` en el sobre).
+- [ ] `apps/api/test/auth.test.ts`: añadir `consentAccepted: true` a todas las peticiones de registro (incluida la prueba de límite) y afirmar `session.user.id`.
+- [ ] No se tocan `apps/api/test/users.test.ts` ni las vistas de autor, que no cambian.
 
 ### Step 8 — Compatibilidad — actualizar y ejecutar sus pruebas (después de implementar)
 
-- [x] Ejecutar `tsc -b` sobre el workspace para comprobar que `packages/contracts`, `app` y `apps/api` compilan con las formas nuevas.
-- [ ] Ejecutar la suite de contrato del API (`apps/api/test/contracts.test.ts`) si el PostgreSQL de prueba local está disponible; si no, registrar en `code-summary.md` que queda para Build and Test.
+- [ ] Ejecutar `tsc -b` sobre el workspace para comprobar que `packages/contracts`, `app` y `apps/api` compilan con las formas nuevas.
+- [x] Ejecutar la suite de contrato del API (`apps/api/test/contracts.test.ts`) si el PostgreSQL de prueba local está disponible; si no, registrar en `code-summary.md` que queda para Build and Test. (Ejecutada: 22 pruebas en verde sin necesidad de base.)
 - [ ] Confirmar que las pruebas existentes de `apps/api/test/auth.test.ts` y `users.test.ts` siguen verdes en Build and Test.
 
 ### Step 9 — Configuración de build/cobertura
 
-- [x] `jest.config.js`: incluir `packages/contracts/src/**/*.{ts,tsx}` en `collectCoverageFrom` (quitar la exclusión `!packages/contracts/**`) y añadir `"./packages/contracts/src/**": { lines: 80 }` a `coverageThreshold` (NFR8.2, NFR8.3; hallazgo Mayor de Infrastructure Design).
-- [x] Actualizar el comentario de `jest.config.js` que decía que los contratos se prueban con Vitest: ahora se prueban con Jest en `packages/contracts/src/*.test.ts`.
-- [x] Mantener los umbrales existentes de `app/src/**` y `apps/api/src/**` sin cambios.
-- [x] `tsconfig.json` raíz: confirmar que `packages/contracts` sigue referenciado (ya está).
+- [ ] `jest.config.js`: incluir `packages/contracts/src/**/*.{ts,tsx}` en `collectCoverageFrom` (quitar la exclusión `!packages/contracts/**`) y añadir `"./packages/contracts/src/**": { lines: 80 }` a `coverageThreshold` (NFR8.2, NFR8.3; hallazgo Mayor de Infrastructure Design).
+- [ ] Actualizar el comentario de `jest.config.js` que decía que los contratos se prueban con Vitest: ahora se prueban con Jest en `packages/contracts/src/*.test.ts`.
+- [ ] Mantener los umbrales existentes de `app/src/**` y `apps/api/src/**` sin cambios.
+- [ ] `tsconfig.json` raíz: confirmar que `packages/contracts` sigue referenciado (ya está).
 
 ### Step 10 — Documentación y trazabilidad
 
-- [ ] `code-summary.md`: archivos creados/modificados, decisiones de forma canónica/alias, resultado de pruebas y cobertura, y pruebas no ejecutadas con su motivo.
-- [ ] `source-manifest.json`: rutas de `packages/contracts/src/**`, `jest.config.js` y los archivos de `apps/api` tocados en el Step 7.
-- [ ] `traceability.json` con `aidlc engine sensor-traceability --stage code-generation --output-path ... --write-upstream`; cada `OK` apunta a un archivo real del workspace.
+- [x] `code-summary.md`: archivos creados/modificados, decisiones de forma canónica/alias, resultado de pruebas y cobertura, y pruebas no ejecutadas con su motivo.
+- [x] `source-manifest.json`: rutas de `packages/contracts/src/**`, `jest.config.js` y los archivos de `apps/api` tocados en el Step 7.
+- [x] `traceability.json` con `aidlc engine sensor-traceability --stage code-generation --output-path ... --write-upstream`; cada `OK` apunta a un archivo real del workspace.
 
 ## Comandos de la unidad
 

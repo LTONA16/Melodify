@@ -1,0 +1,18 @@
+{
+  "stage": "code-generation",
+  "unit": "u2-contracts",
+  "version": 1,
+  "writes": [
+    { "path": "packages/contracts/src/auth.ts" },
+    { "path": "packages/contracts/src/errors.ts" },
+    { "path": "packages/contracts/src/pagination.ts" },
+    { "path": "packages/contracts/src/schemas.ts" },
+    { "path": "packages/contracts/src/schemas.test.ts" },
+    { "path": "packages/contracts/src/views.ts" },
+    { "path": "packages/contracts/src/views.test.ts" },
+    { "path": "jest.config.js" },
+    { "path": "apps/api/src/modules/auth/service.ts" },
+    { "path": "apps/api/test/auth.test.ts" },
+    { "path": "apps/api/test/contracts.test.ts" }
+  ]
+}
