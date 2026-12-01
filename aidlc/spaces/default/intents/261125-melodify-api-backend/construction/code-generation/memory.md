@@ -12,3 +12,5 @@
 
 ## Open questions
 <!-- example: 2026-05-29T10:14:32Z — confirm the retention window with compliance before the next stage hardens the schema -->
+
+- 2026-12-01T20:37:55Z [unit u3-api-skeleton] — Implementados los Steps 1–9 en `apps/api` (27 archivos creados/modificados) y cerrados `code-summary.md`, `source-manifest.json` y `traceability.json`. `npm run typecheck` (`tsc -b`), `npm run lint` (`eslint .`) y búsqueda de `console.` (0 coincidencias) pasaron en verde; la suite Vitest de U3 quedó pendiente de ejecución en runtime porque Docker Desktop (`melodify-postgres` en `localhost:55432`) no estaba activo en esta sesión.

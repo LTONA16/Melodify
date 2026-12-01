@@ -1,0 +1,249 @@
+{
+  "stage": "nfr-design",
+  "unit": "u3-api-skeleton",
+  "upstream_ids": [
+    "NFR6.1",
+    "NFR6.2",
+    "NFR6.3",
+    "NFR6.4",
+    "NFR1.1",
+    "NFR1.2",
+    "NFR1.3",
+    "NFR1.4",
+    "NFR1.5",
+    "NFR1.6",
+    "NFR1.7",
+    "NFR1.8",
+    "NFR2.1",
+    "NFR2.2",
+    "NFR2.3",
+    "NFR2.4",
+    "NFR2.5",
+    "NFR10.1",
+    "NFR10.2",
+    "NFR10.3",
+    "NFR7.2",
+    "NFR7.4",
+    "NFR6.5",
+    "NFR6.6",
+    "NFR6.7",
+    "NFR6.8",
+    "NFR3.1",
+    "NFR3.2",
+    "NFR3.3",
+    "NFR3.4",
+    "NFR3.5",
+    "NFR3.6",
+    "NFR4.1",
+    "NFR4.2",
+    "NFR4.3",
+    "NFR5.1",
+    "NFR5.2",
+    "NFR5.3",
+    "NFR5.4",
+    "NFR5.5"
+  ],
+  "coverage": [
+    {
+      "id": "NFR6.1",
+      "status": "OK",
+      "target": "performance-design.md §Presupuesto de tiempo por frontera (requestTimeout 10_000 ms, tx 5_000 ms, sonda 2_000 ms)"
+    },
+    {
+      "id": "NFR6.2",
+      "status": "OK",
+      "target": "performance-design.md §Presupuesto criptográfico (1 pasada Argon2id 19 MiB / t=2 / p=1 + dummyPasswordHash cacheado)"
+    },
+    {
+      "id": "NFR6.3",
+      "status": "OK",
+      "target": "performance-design.md §Patrón de consultas sin N+1 (carga agrupada con proyección estricta de author y work)"
+    },
+    {
+      "id": "NFR6.4",
+      "status": "OK",
+      "target": "performance-design.md §Patrón de consultas sin N+1 (ceros en memoria sin consultar likes ni comments)"
+    },
+    {
+      "id": "NFR1.1",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (Argon2id exclusivo y dummyPasswordHash en login)"
+    },
+    {
+      "id": "NFR1.2",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (refresh aleatorio 32 B guardado como SHA-256)"
+    },
+    {
+      "id": "NFR1.3",
+      "status": "OK",
+      "target": "security-design.md §Gestión de secretos y configuración de seguridad (parseEnv fail-fast sin imprimir valores)"
+    },
+    {
+      "id": "NFR1.4",
+      "status": "OK",
+      "target": "security-design.md §Validación de entrada y sobre de error canónico (Zod estricto compartido + grafemas en dominio)"
+    },
+    {
+      "id": "NFR1.5",
+      "status": "OK",
+      "target": "security-design.md §Validación de entrada y sobre de error canónico (ApiError con field y toErrorResponse en español)"
+    },
+    {
+      "id": "NFR1.6",
+      "status": "OK",
+      "target": "security-design.md §Validación de entrada y sobre de error canónico (serializerCompiler Zod + toUserView/toOpinionView)"
+    },
+    {
+      "id": "NFR1.7",
+      "status": "OK",
+      "target": "security-design.md §Matriz de autenticación y límites por ruta (helmet, CORS cerrado, bodyLimit 64 KiB, trustProxy=false, rate-limit 20/60)"
+    },
+    {
+      "id": "NFR1.8",
+      "status": "OK",
+      "target": "security-design.md §Gestión de secretos y configuración de seguridad (cero credenciales Spotify; externalId opaco)"
+    },
+    {
+      "id": "NFR2.1",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (ACCESS_TOKEN_TTL 15m, REFRESH_TOKEN_TTL_DAYS 30d)"
+    },
+    {
+      "id": "NFR2.2",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (verificación con reloj del servidor y clockTolerance=0)"
+    },
+    {
+      "id": "NFR2.3",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (rotación atómica con updateMany y revocación de familyId)"
+    },
+    {
+      "id": "NFR2.4",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (payload JWT mínimo sub y handle)"
+    },
+    {
+      "id": "NFR2.5",
+      "status": "OK",
+      "target": "security-design.md §Criptografía, credenciales y gestión de sesión (logout revoca familyId de forma idempotente con 204)"
+    },
+    {
+      "id": "NFR10.1",
+      "status": "OK",
+      "target": "security-design.md §Controles de cumplimiento y privacidad (User + ConsentRecord en la misma prisma.$transaction)"
+    },
+    {
+      "id": "NFR10.2",
+      "status": "OK",
+      "target": "security-design.md §Controles de cumplimiento y privacidad (sin correo, teléfono ni IP persistida)"
+    },
+    {
+      "id": "NFR10.3",
+      "status": "OK",
+      "target": "security-design.md §Controles de cumplimiento y privacidad (esquema U1 intacto; deletedAt rechazado en login/refresh/me)"
+    },
+    {
+      "id": "NFR7.2",
+      "status": "OK",
+      "target": "observability-design.md §Arquitectura de registro estructurado (Pino redact de Authorization, cookies, password, passwordHash y tokens)"
+    },
+    {
+      "id": "NFR7.4",
+      "status": "OK",
+      "target": "observability-design.md §Sonda de salud /api/v1/health (200 ok o 503 ErrorEnvelope database_unavailable en <= 2 s)"
+    },
+    {
+      "id": "NFR6.5",
+      "status": "OK",
+      "target": "scalability-design.md §Paginación por keyset sobre índices de U1 (limit 1..50 defecto 20, take limit+1)"
+    },
+    {
+      "id": "NFR6.6",
+      "status": "OK",
+      "target": "scalability-design.md §Paginación por keyset sobre índices de U1 (índices createdAt desc, id desc sin migración)"
+    },
+    {
+      "id": "NFR6.7",
+      "status": "OK",
+      "target": "scalability-design.md §Gestión del cliente de base de datos (PrismaPlugin singleton por proceso, sin caché externa)"
+    },
+    {
+      "id": "NFR6.8",
+      "status": "OK",
+      "target": "scalability-design.md §Ciclo de vida y volumen de datos (sin crons ni compactación en U3)"
+    },
+    {
+      "id": "NFR3.1",
+      "status": "OK",
+      "target": "reliability-design.md §Patrones de resiliencia y §Sonda de salud (timeouts en Fastify 10s, tx 5s, connect_timeout 5s y sonda 2s)"
+    },
+    {
+      "id": "NFR3.2",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (tx única para registro+consentimiento y obra+opinión)"
+    },
+    {
+      "id": "NFR3.3",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (201/200 tras commit y P2002 a 409)"
+    },
+    {
+      "id": "NFR3.4",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (rotación atómica de refresh y revokeFamily)"
+    },
+    {
+      "id": "NFR3.5",
+      "status": "OK",
+      "target": "reliability-design.md §Sonda de salud acotada y veraz (503 en /health y 5xx en rutas de datos, nunca 200 vacío)"
+    },
+    {
+      "id": "NFR3.6",
+      "status": "OK",
+      "target": "reliability-design.md §Arranque y apagado ordenado (parseEnv fail-fast en español sin exponer valores)"
+    },
+    {
+      "id": "NFR4.1",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (unicidad delegada a índices únicos PostgreSQL)"
+    },
+    {
+      "id": "NFR4.2",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (createMany skipDuplicates en Work + tx atómica en refresh)"
+    },
+    {
+      "id": "NFR4.3",
+      "status": "OK",
+      "target": "reliability-design.md §Atomicidad y consistencia bajo concurrencia (409 duplicado, 401 sesión caducada, 5xx fallo de base)"
+    },
+    {
+      "id": "NFR5.1",
+      "status": "OK",
+      "target": "reliability-design.md §Invariantes de datos, texto, tiempo y cursor (externalId opaco sin normalizar en workId)"
+    },
+    {
+      "id": "NFR5.2",
+      "status": "OK",
+      "target": "reliability-design.md §Invariantes de datos, texto, tiempo y cursor (normalizeHandle antes de validar, buscar y escribir)"
+    },
+    {
+      "id": "NFR5.3",
+      "status": "OK",
+      "target": "reliability-design.md §Invariantes de datos, texto, tiempo y cursor (timestamptz(3), ISO 8601 con zona y reloj servidor <=)"
+    },
+    {
+      "id": "NFR5.4",
+      "status": "OK",
+      "target": "reliability-design.md §Invariantes de datos, texto, tiempo y cursor (cursor base64url {c,i} validado con 422 field cursor)"
+    },
+    {
+      "id": "NFR5.5",
+      "status": "OK",
+      "target": "reliability-design.md §Invariantes de datos, texto, tiempo y cursor (countVisibleChars con Intl.Segmenter + nota frontera C2)"
+    }
+  ],
+  "reverse": []
+}

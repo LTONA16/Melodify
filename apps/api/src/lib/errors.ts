@@ -1,4 +1,6 @@
-import type { ApiErrorCode, ApiErrorDetail } from "@melodify/contracts";
+import type { ApiErrorBody, ApiErrorDetail } from "@melodify/contracts";
+
+export type ApiErrorCodeValue = ApiErrorBody["error"]["code"];
 
 /**
  * Un fallo que ya sabe qué responder.
@@ -10,9 +12,10 @@ import type { ApiErrorCode, ApiErrorDetail } from "@melodify/contracts";
 export class ApiError extends Error {
   constructor(
     readonly statusCode: number,
-    readonly code: ApiErrorCode,
+    readonly code: ApiErrorCodeValue,
     message: string,
     readonly details?: ApiErrorDetail[],
+    readonly field?: string,
   ) {
     super(message);
     this.name = "ApiError";

@@ -22,6 +22,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     REFRESH_TOKEN_TTL_DAYS: 30,
     CORS_ORIGINS: [],
     SEED_DEMO: "false",
+    LOG_LEVEL: undefined,
+    CONSENT_NOTICE_VERSION: "2026-11-v1",
     ...overrides,
   };
 }

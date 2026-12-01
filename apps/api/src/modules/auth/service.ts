@@ -34,6 +34,7 @@ export interface AuthServiceOptions {
   prisma: PrismaClient;
   signAccessToken: (payload: { sub: string; handle: string }) => AccessToken;
   refreshTokenTtlDays: number;
+  consentNoticeVersion?: string;
   /** Inyectable en pruebas; por defecto, el reloj real. */
   now?: () => Date;
 }
@@ -42,11 +43,6 @@ export interface RegisterData {
   handle: string;
   displayName: string;
   password: string;
-  /**
-   * El consentimiento llega ya validado como literal `true` por el esquema
-   * compartido. La evidencia se persistirá en U3; el contrato solo garantiza
-   * que la petición no puede omitirlo (BR1.2, NFR10.1).
-   */
   consentAccepted: boolean;
 }
 
@@ -61,14 +57,21 @@ export interface AuthService {
   refresh(refreshToken: string): Promise<SessionView>;
   logout(refreshToken: string): Promise<void>;
   me(userId: string): Promise<UserView>;
+  getUserView(userId: string): Promise<UserView>;
 }
 
+const DEFAULT_CONSENT_NOTICE_VERSION = "2026-11-v1";
+const TX_OPTIONS = { maxWait: 2_000, timeout: 5_000 } as const;
+
+const CONSENT_REQUIRED_MESSAGE =
+  "Debes aceptar el aviso de privacidad para crear una cuenta.";
 const HANDLE_TAKEN_MESSAGE = "Ese nombre de usuario ya está ocupado. Prueba con otro.";
 const INVALID_CREDENTIALS_MESSAGE =
   "El nombre de usuario o la contraseña no son correctos.";
 const SESSION_EXPIRED_MESSAGE = "Tu sesión caducó. Vuelve a iniciar sesión.";
 const REFRESH_REUSED_MESSAGE =
   "Por seguridad cerramos esta sesión. Vuelve a iniciar sesión.";
+const USER_NOT_FOUND_MESSAGE = "Esa cuenta no existe.";
 
 /**
  * Un hash de relleno para cuando el handle no existe. Verificarlo cuesta lo
@@ -90,6 +93,8 @@ function toUserView(user: User): UserView {
     userId: user.id,
     handle: user.handle,
     displayName: user.displayName,
+    bio: user.bio,
+    avatarUrl: user.avatarUrl,
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -101,6 +106,8 @@ function isHandleTaken(error: unknown): boolean {
 export function createAuthService(options: AuthServiceOptions): AuthService {
   const { prisma } = options;
   const clock = options.now ?? (() => new Date());
+  const consentNoticeVersion =
+    options.consentNoticeVersion ?? DEFAULT_CONSENT_NOTICE_VERSION;
 
   async function revokeFamily(familyId: string, now: Date): Promise<void> {
     await prisma.refreshToken.updateMany({
@@ -109,9 +116,18 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     });
   }
 
+  function buildSessionView(user: User, refreshToken: string): SessionView {
+    const access = options.signAccessToken({ sub: user.id, handle: user.handle });
+    return {
+      user: toUserView(user),
+      accessToken: access.token,
+      refreshToken,
+      expiresIn: access.expiresIn,
+    };
+  }
+
   async function issueSession(user: User): Promise<SessionView> {
     const now = clock();
-    const access = options.signAccessToken({ sub: user.id, handle: user.handle });
     const refreshToken = generateRefreshToken();
 
     await prisma.refreshToken.create({
@@ -124,35 +140,66 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       },
     });
 
-    return {
-      user: toUserView(user),
-      accessToken: access.token,
-      refreshToken,
-      expiresIn: access.expiresIn,
-    };
+    return buildSessionView(user, refreshToken);
   }
 
   async function register(input: RegisterData): Promise<SessionView> {
+    if (input.consentAccepted !== true) {
+      throw new ApiError(
+        422,
+        "validation_failed",
+        CONSENT_REQUIRED_MESSAGE,
+        undefined,
+        "consentAccepted",
+      );
+    }
+
     const passwordHash = await hashPassword(input.password);
+    const now = clock();
+    const refreshToken = generateRefreshToken();
+    const userId = randomUUID();
 
     let user: User;
     try {
-      user = await prisma.user.create({
-        data: {
-          id: randomUUID(),
-          handle: normalizeHandle(input.handle),
-          displayName: input.displayName.trim(),
-          passwordHash,
-        },
-      });
+      user = await prisma.$transaction(async (tx) => {
+        const createdUser = await tx.user.create({
+          data: {
+            id: userId,
+            handle: normalizeHandle(input.handle),
+            displayName: input.displayName.trim(),
+            passwordHash,
+          },
+        });
+
+        await tx.consentRecord.create({
+          data: {
+            id: randomUUID(),
+            userId: createdUser.id,
+            noticeVersion: consentNoticeVersion,
+            acceptedAt: now,
+          },
+        });
+
+        await tx.refreshToken.create({
+          data: {
+            id: randomUUID(),
+            userId: createdUser.id,
+            tokenHash: hashRefreshToken(refreshToken),
+            familyId: randomUUID(),
+            expiresAt: addDays(now, options.refreshTokenTtlDays),
+          },
+        });
+
+        return createdUser;
+      }, TX_OPTIONS);
     } catch (error) {
       if (isHandleTaken(error)) {
-        throw new ApiError(409, "handle_taken", HANDLE_TAKEN_MESSAGE);
+        throw new ApiError(409, "handle_taken", HANDLE_TAKEN_MESSAGE, undefined, "handle");
       }
       throw error;
     }
 
-    return issueSession(user);
+    return buildSessionView(user, refreshToken);
   }
 
   async function login(input: LoginData): Promise<SessionView> {
@@ -160,14 +207,17 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       where: { handle: normalizeHandle(input.handle) },
     });
 
-    const passwordHash = user?.passwordHash ?? (await getDummyPasswordHash());
+    // Las cuentas anonimizadas (`deletedAt !== null`) ejecutan el mismo hash de
+    // relleno para no delatar su estado por tiempo ni mensaje (BR2.1, NFR10.3).
+    const activeUser = user !== null && user.deletedAt === null ? user : null;
+    const passwordHash = activeUser?.passwordHash ?? (await getDummyPasswordHash());
     const matches = await verifyPassword(passwordHash, input.password);
 
-    if (user === null || !matches) {
+    if (activeUser === null || !matches) {
       throw new ApiError(401, "invalid_credentials", INVALID_CREDENTIALS_MESSAGE);
     }
 
-    return issueSession(user);
+    return issueSession(activeUser);
   }
 
   async function refresh(rawToken: string): Promise<SessionView> {
@@ -198,12 +248,12 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       });
 
       if (claimed.count !== 1) {
-        return null;
+        return { kind: "reused" as const };
       }
 
       const user = await tx.user.findUnique({ where: { id: stored.userId } });
-      if (user === null) {
-        return null;
+      if (user === null || user.deletedAt !== null) {
+        return { kind: "expired" as const };
       }
 
       const refreshToken = generateRefreshToken();
@@ -217,22 +267,20 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         },
       });
 
-      const access = options.signAccessToken({ sub: user.id, handle: user.handle });
+      return { kind: "ok" as const, session: buildSessionView(user, refreshToken) };
+    }, TX_OPTIONS);
 
-      return {
-        user: toUserView(user),
-        accessToken: access.token,
-        refreshToken,
-        expiresIn: access.expiresIn,
-      };
-    });
-
-    if (rotated === null) {
+    if (rotated.kind === "reused") {
       await revokeFamily(stored.familyId, now);
       throw new ApiError(401, "refresh_reused", REFRESH_REUSED_MESSAGE);
     }
 
-    return rotated;
+    if (rotated.kind === "expired") {
+      await revokeFamily(stored.familyId, now);
+      throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);
+    }
+
+    return rotated.session;
   }
 
   async function logout(rawToken: string): Promise<void> {
@@ -251,12 +299,22 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
   async function me(userId: string): Promise<UserView> {
     const user = await prisma.user.findUnique({ where: { id: userId } });
 
-    if (user === null) {
+    if (user === null || user.deletedAt !== null) {
       throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);
     }
 
     return toUserView(user);
   }
 
-  return { register, login, refresh, logout, me };
+  async function getUserView(userId: string): Promise<UserView> {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+
+    if (user === null || user.deletedAt !== null) {
+      throw new ApiError(404, "not_found", USER_NOT_FOUND_MESSAGE);
+    }
+
+    return toUserView(user);
+  }
+
+  return { register, login, refresh, logout, me, getUserView };
 }

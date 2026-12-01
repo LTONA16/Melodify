@@ -23,6 +23,7 @@ export async function clearDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.comment.deleteMany();
   await prisma.opinion.deleteMany();
   await prisma.follow.deleteMany();
+  await prisma.consentRecord.deleteMany();
   await prisma.user.deleteMany();
   await prisma.work.deleteMany();
 }

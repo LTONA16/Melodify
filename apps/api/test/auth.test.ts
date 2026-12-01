@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { SessionView, UserView } from "@melodify/contracts";
 
 import { buildApp } from "../src/app";
+import { createAuthService } from "../src/modules/auth/service";
 import { clearDatabase, realPrisma } from "./helpers/real-prisma";
 import { testEnv } from "./helpers/test-env";
 
@@ -94,13 +95,88 @@ describe("POST /api/v1/auth/register", () => {
     expect(stored?.passwordHash).not.toBe(PASSWORD);
   });
 
+  it("persiste exactamente una evidencia ConsentRecord en la misma transacción", async () => {
+    const response = await register({ handle: "consent_user" });
+    expect(response.statusCode).toBe(201);
+    const session = response.json() as SessionView;
+
+    const records = await prisma.consentRecord.findMany({
+      where: { userId: session.user.id },
+    });
+    expect(records).toHaveLength(1);
+    expect(records[0]?.noticeVersion).toBe("2026-11-v1");
+    expect(records[0]?.acceptedAt).toBeInstanceOf(Date);
+  });
+
+  it("rechaza consentAccepted=false con 422 y field consentAccepted sin crear usuario", async () => {
+    const response = await register({ handle: "no_consent", consentAccepted: false });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({
+      error: { code: "validation_failed", field: "consentAccepted" },
+    });
+
+    const user = await prisma.user.findUnique({ where: { handle: "no_consent" } });
+    expect(user).toBeNull();
+  });
+
+  it("no deja usuario huérfano si falla la transacción al crear consentimiento", async () => {
+    const failingTxPrisma = new Proxy(prisma, {
+      get(target, prop) {
+        if (prop === "$transaction") {
+          return async (
+            fn: (tx: unknown) => Promise<unknown>,
+            options?: { maxWait?: number; timeout?: number },
+          ) =>
+            target.$transaction(async (tx) => {
+              const wrappedTx = new Proxy(tx, {
+                get(txTarget, txProp) {
+                  if (txProp === "consentRecord") {
+                    return {
+                      create: async () => {
+                        throw new Error("fallo simulado al guardar consentimiento");
+                      },
+                    };
+                  }
+                  return Reflect.get(txTarget, txProp);
+                },
+              });
+              return fn(wrappedTx);
+            }, options);
+        }
+        return Reflect.get(target, prop);
+      },
+    });
+
+    const service = createAuthService({
+      prisma: failingTxPrisma,
+      signAccessToken: () => ({ token: "a.b.c", expiresIn: 900 }),
+      refreshTokenTtlDays: 30,
+      consentNoticeVersion: "2026-11-v1",
+    });
+
+    await expect(
+      service.register({
+        handle: "tx_rollback_user",
+        displayName: "Rollback",
+        password: PASSWORD,
+        consentAccepted: true,
+      }),
+    ).rejects.toThrow("fallo simulado");
+
+    const orphan = await prisma.user.findUnique({ where: { handle: "tx_rollback_user" } });
+    expect(orphan).toBeNull();
+  });
+
   it("rechaza un handle ya ocupado sin distinguir mayúsculas", async () => {
     await register({ handle: "repetido" });
 
     const response = await register({ handle: "REPETIDO", displayName: "Otro" });
 
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toMatchObject({ error: { code: "handle_taken" } });
+    expect(response.json()).toMatchObject({
+      error: { code: "handle_taken", field: "handle" },
+    });
   });
 
   it("responde 422 con el detalle cuando los datos no valen", async () => {
@@ -138,6 +214,23 @@ describe("POST /api/v1/auth/login", () => {
     expect(unknownUser.json()).toMatchObject({ error: { code: "invalid_credentials" } });
     expect((unknownUser.json() as { error: { message: string } }).error.message).toBe(
       (badPassword.json() as { error: { message: string } }).error.message,
+    );
+  });
+
+  it("rechaza una cuenta anonimizada (deletedAt) con el mismo 401 genérico", async () => {
+    const session = await sessionFor("anon_login");
+    await prisma.user.update({
+      where: { id: session.user.id },
+      data: { deletedAt: new Date() },
+    });
+
+    const response = await login("anon_login", PASSWORD);
+    const unknown = await login("nadie_aqui", PASSWORD);
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: "invalid_credentials" } });
+    expect((response.json() as { error: { message: string } }).error.message).toBe(
+      (unknown.json() as { error: { message: string } }).error.message,
     );
   });
 });
@@ -202,6 +295,18 @@ describe("POST /api/v1/auth/refresh", () => {
     const failed = first.statusCode === 401 ? first : second;
     expect(failed.json()).toMatchObject({ error: { code: "refresh_reused" } });
   });
+
+  it("rechaza renovar si la cuenta fue anonimizada (deletedAt)", async () => {
+    const session = await sessionFor("anon_refresh");
+    await prisma.user.update({
+      where: { id: session.user.id },
+      data: { deletedAt: new Date() },
+    });
+
+    const response = await refresh(session.refreshToken);
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: "token_expired" } });
+  });
 });
 
 describe("POST /api/v1/auth/logout", () => {
@@ -262,7 +367,21 @@ describe("GET /api/v1/me", () => {
     expect(garbage.statusCode).toBe(401);
   });
 
-  it("rechaza el token de una cuenta que ya no existe", async () => {
+  it("rechaza el token de una cuenta que ya no existe o fue anonimizada", async () => {
+    const anonSession = await sessionFor("anon_me");
+    await prisma.user.update({
+      where: { id: anonSession.user.id },
+      data: { deletedAt: new Date() },
+    });
+
+    const anonResponse = await app.inject({
+      method: "GET",
+      url: "/api/v1/me",
+      headers: { authorization: `Bearer ${anonSession.accessToken}` },
+    });
+    expect(anonResponse.statusCode).toBe(401);
+    expect(anonResponse.json()).toMatchObject({ error: { code: "token_expired" } });
+
     const session = await sessionFor("borrado");
     await prisma.user.delete({ where: { id: session.user.id } });
 
@@ -274,6 +393,27 @@ describe("GET /api/v1/me", () => {
 
     expect(response.statusCode).toBe(401);
     expect(response.json()).toMatchObject({ error: { code: "token_expired" } });
+  });
+
+  it("expone getUserView (C3) sin secretos y rechaza cuentas eliminadas", async () => {
+    const session = await sessionFor("c3_user");
+    const view = await app.auth.getUserView(session.user.id);
+
+    expect(view).toMatchObject({
+      id: session.user.id,
+      handle: "c3_user",
+      displayName: "Demo",
+    });
+    expect(JSON.stringify(view)).not.toContain("passwordHash");
+
+    await prisma.user.update({
+      where: { id: session.user.id },
+      data: { deletedAt: new Date() },
+    });
+    await expect(app.auth.getUserView(session.user.id)).rejects.toMatchObject({
+      statusCode: 404,
+      code: "not_found",
+    });
   });
 });
 

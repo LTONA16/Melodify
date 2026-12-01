@@ -23,11 +23,15 @@ const REDACTED_PATHS = [
   "*.password",
   "*.passwordHash",
   "*.refreshToken",
+  "*.accessToken",
+  "req.body.password",
+  "req.body.refreshToken",
 ];
 
 export function loggerOptions(env: Env): LoggerOptions {
   const level =
-    env.NODE_ENV === "test" ? "silent" : env.NODE_ENV === "production" ? "info" : "debug";
+    env.LOG_LEVEL ??
+    (env.NODE_ENV === "test" ? "silent" : env.NODE_ENV === "production" ? "info" : "debug");
 
   return {
     level,

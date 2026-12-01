@@ -30,6 +30,7 @@ export function prismaStub(overrides: Partial<PrismaProbeStub> = {}): PrismaClie
 export interface BuildTestAppOptions {
   prisma?: PrismaClient;
   docs?: boolean;
+  healthTimeoutMs?: number;
 }
 
 export function buildTestApp(options: BuildTestAppOptions = {}) {
@@ -38,5 +39,6 @@ export function buildTestApp(options: BuildTestAppOptions = {}) {
     prisma: options.prisma ?? prismaStub(),
     logger: false,
     docs: options.docs ?? false,
+    healthTimeoutMs: options.healthTimeoutMs,
   });
 }

@@ -42,6 +42,8 @@ export function registerAuth(app: FastifyInstance, env: Env): void {
   app.register(fastifyJwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: env.ACCESS_TOKEN_TTL },
+    // Sin margen de gracia: en el instante exacto de caducidad deja de servir (BR2.2).
+    verify: { clockTolerance: 0 },
   });
 
   app.decorate(
@@ -54,12 +56,21 @@ export function registerAuth(app: FastifyInstance, env: Env): void {
         return { token, expiresIn: lifetimeSeconds(decoded) };
       },
       refreshTokenTtlDays: env.REFRESH_TOKEN_TTL_DAYS,
+      consentNoticeVersion: env.CONSENT_NOTICE_VERSION,
     }),
   );
 
   app.decorate("authenticate", async (request: FastifyRequest) => {
     try {
       await request.jwtVerify();
+      if (
+        typeof request.user?.sub !== "string" ||
+        request.user.sub.length === 0 ||
+        typeof request.user?.handle !== "string" ||
+        request.user.handle.length === 0
+      ) {
+        throw new Error("invalid jwt payload");
+      }
     } catch {
       // Token ausente, mal firmado o caducado: para quien lo usa es lo mismo.
       throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);

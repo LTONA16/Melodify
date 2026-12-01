@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 
-import type { ApiErrorBody, ApiErrorCode, ApiErrorDetail } from "@melodify/contracts";
+import type { ApiErrorBody, ApiErrorDetail } from "@melodify/contracts";
 
-import { ApiError } from "../lib/errors";
+import { ApiError, type ApiErrorCodeValue } from "../lib/errors";
 
 /**
  * Un solo envoltorio de error para todo el API y un solo sitio que decide el
@@ -14,6 +14,8 @@ import { ApiError } from "../lib/errors";
  *   el detalle (y la traza) se queda en el registro del servidor.
  * - **La validación es 422**, no 400: el cuerpo llegó bien formado pero trae
  *   datos que no cumplen la regla, y eso es lo que la app necesita distinguir.
+ * - **El 400 de JSON malformado y el 413 por tamaño** se traducen también al
+ *   sobre único en español.
  * - **El 429 del límite de peticiones** también habla el mismo idioma.
  *
  * El mensaje siempre va en español y dice qué puede hacer la persona; el `code`
@@ -25,24 +27,36 @@ export interface ErrorResponse {
 }
 
 const VALIDATION_MESSAGE = "Revisa los datos: hay campos que no son válidos.";
+const MALFORMED_JSON_MESSAGE = "El cuerpo de la petición no es JSON válido.";
+const PAYLOAD_TOO_LARGE_MESSAGE =
+  "La petición supera el tamaño máximo permitido (64 KiB).";
 const RATE_LIMITED_MESSAGE =
   "Has hecho demasiadas peticiones seguidas. Espera un momento y vuelve a intentarlo.";
 const INTERNAL_MESSAGE = "Algo falló en el servidor. Inténtalo de nuevo.";
 const NOT_FOUND_MESSAGE = "No encontramos lo que buscas.";
 
 export function errorBody(
-  code: ApiErrorCode,
+  code: ApiErrorCodeValue,
   message: string,
   details?: ApiErrorDetail[],
+  field?: string,
 ): ApiErrorBody {
-  if (details !== undefined && details.length > 0) {
-    return { error: { code, message, details } };
-  }
-  return { error: { code, message } };
+  const resolvedField =
+    field ?? (details !== undefined && details.length > 0 ? details[0]?.path : undefined);
+
+  return {
+    error: {
+      code,
+      message,
+      ...(resolvedField !== undefined ? { field: resolvedField } : {}),
+      ...(details !== undefined && details.length > 0 ? { details } : {}),
+    },
+  };
 }
 
 interface FastifyLikeError {
   statusCode?: number;
+  code?: string;
   validation?: unknown;
 }
 
@@ -86,26 +100,43 @@ export function toErrorResponse(error: unknown): ErrorResponse {
   if (error instanceof ApiError) {
     return {
       statusCode: error.statusCode,
-      body: errorBody(error.code, error.message, error.details),
+      body: errorBody(error.code, error.message, error.details, error.field),
     };
   }
 
   if (error instanceof ZodError) {
+    const details = detailsFromZod(error);
     return {
       statusCode: 422,
-      body: errorBody("validation_failed", VALIDATION_MESSAGE, detailsFromZod(error)),
+      body: errorBody("validation_failed", VALIDATION_MESSAGE, details, details[0]?.path),
     };
   }
 
   if (isFastifyLikeError(error)) {
     if (error.validation !== undefined) {
+      const details = detailsFromValidation(error.validation);
       return {
         statusCode: 422,
         body: errorBody(
           "validation_failed",
           VALIDATION_MESSAGE,
-          detailsFromValidation(error.validation),
+          details,
+          details[0]?.path,
         ),
+      };
+    }
+
+    if (error.statusCode === 413 || error.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+      return {
+        statusCode: 413,
+        body: errorBody("payload_too_large", PAYLOAD_TOO_LARGE_MESSAGE),
+      };
+    }
+
+    if (error.statusCode === 400) {
+      return {
+        statusCode: 400,
+        body: errorBody("validation_failed", MALFORMED_JSON_MESSAGE),
       };
     }
 

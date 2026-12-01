@@ -15,3 +15,5 @@
 
 ## Open questions
 <!-- example: 2026-05-29T10:14:32Z — confirm the retention window with compliance before the next stage hardens the schema -->
+
+- 2026-12-01T19:47:32Z [unit u3-api-skeleton] — Diseñada la infraestructura local sin entornos remotos (`team.md` §Deployment): proceso único Node 22 / Fastify 5 en `0.0.0.0:3000` (`trustProxy: false`), `postgres:16-alpine` en Docker Compose (`55432:5432`, volumen `melodify-pgdata`, `connect_timeout=5`) y cero Redis/colas/CDN. No se genera `infrastructure-design-questions.md` al ser pasada autónoma `gate: false` con entorno y CI ya definidos. Se documenta la brecha pendiente de `ci-pipeline` (3.7): `.github/workflows/ci.yml` aún no incluye el job `api-tests` con Postgres de servicio y `TEST_DATABASE_URL` (80/80/80/70).

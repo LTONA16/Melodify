@@ -25,6 +25,24 @@ describe("parseEnv", () => {
     expect(env.REFRESH_TOKEN_TTL_DAYS).toBe(30);
     expect(env.SEED_DEMO).toBe("false");
     expect(env.CORS_ORIGINS).toEqual([]);
+    expect(env.LOG_LEVEL).toBeUndefined();
+    expect(env.CONSENT_NOTICE_VERSION).toBe("2026-11-v1");
+  });
+
+  it("acepta LOG_LEVEL y CONSENT_NOTICE_VERSION explícitos y rechaza valores inválidos", () => {
+    const env = parseEnv({
+      ...MINIMAL,
+      LOG_LEVEL: "warn",
+      CONSENT_NOTICE_VERSION: "2026-12-v2",
+    });
+
+    expect(env.LOG_LEVEL).toBe("warn");
+    expect(env.CONSENT_NOTICE_VERSION).toBe("2026-12-v2");
+
+    expect(() => parseEnv({ ...MINIMAL, LOG_LEVEL: "verbose" })).toThrowError(/LOG_LEVEL/);
+    expect(() => parseEnv({ ...MINIMAL, CONSENT_NOTICE_VERSION: "" })).toThrowError(
+      /CONSENT_NOTICE_VERSION/,
+    );
   });
 
   it("convierte el puerto y separa los orígenes de CORS", () => {
@@ -71,6 +89,12 @@ describe("loggerOptions", () => {
     expect(production.level).toBe("info");
     expect(production.redact.paths).toContain("req.headers.authorization");
     expect(production.redact.paths).toContain("*.password");
+    expect(production.redact.paths).toContain("*.accessToken");
+    expect(production.redact.paths).toContain("req.body.password");
+    expect(production.redact.paths).toContain("req.body.refreshToken");
     expect(production.redact.censor).toBe("[redactado]");
+
+    const explicit = loggerOptions(testEnv({ NODE_ENV: "production", LOG_LEVEL: "warn" }));
+    expect(explicit.level).toBe("warn");
   });
 });

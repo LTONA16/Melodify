@@ -4,12 +4,15 @@ import {
   apiErrorBodySchema,
   authorDetailViewSchema,
   authorViewSchema,
+  cursorPageSchema,
   followingListSchema,
   handleParamsSchema,
   handleSchema,
   healthResponseSchema,
   isoTimestampSchema,
   loginBodySchema,
+  opinionInputSchema,
+  opinionViewSchema,
   paginationQuerySchema,
   passwordSchema,
   registerBodySchema,
@@ -246,5 +249,66 @@ describe("las vistas de perfiles y seguimientos", () => {
     expect(handleParamsSchema.safeParse({ handle: "Demo_User" }).success).toBe(true);
     expect(handleParamsSchema.safeParse({ handle: "ab" }).success).toBe(false);
     expect(handleParamsSchema.safeParse({ handle: "con-guion" }).success).toBe(false);
+  });
+});
+
+describe("opinionInputSchema, opinionViewSchema y cursorPageSchema", () => {
+  const validOpinion = {
+    opinionId: "op-1",
+    work: {
+      type: "cancion" as const,
+      externalId: "0AbC01",
+      title: "Bohemian Rhapsody",
+      artist: "Queen",
+    },
+    author: {
+      authorId: "u-1",
+      displayName: "Lucía",
+      handle: "lucia",
+      followedByMe: false,
+    },
+    text: "Clásico absoluto.",
+    rating: 4.5,
+    createdAt: "2026-11-25T10:00:00.000Z",
+    updatedAt: "2026-11-25T10:00:00.000Z",
+    likeCount: 0,
+    commentCount: 0,
+    likedByMe: false,
+    isOwn: true,
+  };
+
+  it("aceptan opinión válida y página paginada por cursor", () => {
+    expect(
+      opinionInputSchema.safeParse({
+        work: validOpinion.work,
+        rating: 4.5,
+        text: "Clásico absoluto.",
+      }).success,
+    ).toBe(true);
+    expect(opinionViewSchema.safeParse(validOpinion).success).toBe(true);
+    expect(
+      cursorPageSchema(opinionViewSchema).safeParse({
+        items: [validOpinion],
+        nextCursor: null,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("rechazan valoración fuera de pasos de 0.5 y campos extra en opinión", () => {
+    expect(
+      opinionInputSchema.safeParse({
+        work: validOpinion.work,
+        rating: 0.75,
+        text: "Bien",
+      }).success,
+    ).toBe(false);
+    expect(
+      opinionInputSchema.safeParse({
+        work: validOpinion.work,
+        rating: 4,
+        text: "Bien",
+        extra: true,
+      }).success,
+    ).toBe(false);
   });
 });

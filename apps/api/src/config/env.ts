@@ -26,6 +26,15 @@ const envSchema = z.object({
         .filter((origin) => origin.length > 0),
     ),
   SEED_DEMO: z.enum(["true", "false"]).default("false"),
+  LOG_LEVEL: z
+    .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+    .optional(),
+  CONSENT_NOTICE_VERSION: z
+    .string()
+    .trim()
+    .min(1, "no puede estar vacío")
+    .max(64, "no puede tener más de 64 caracteres")
+    .default("2026-11-v1"),
 });
 
 export type Env = z.infer<typeof envSchema>;

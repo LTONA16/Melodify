@@ -12,12 +12,16 @@ import {
 import type { Env } from "./config/env";
 import { loggerOptions } from "./lib/logger";
 import { authRoutes } from "./modules/auth/routes";
+import { feedRoutes } from "./modules/feed/routes";
 import { healthRoutes } from "./modules/health/routes";
 import { meRoutes } from "./modules/me/routes";
+import { opinionRoutes } from "./modules/opinions/routes";
 import { userRoutes } from "./modules/users/routes";
+import { workRoutes } from "./modules/works/routes";
 import { registerAuth } from "./plugins/auth";
 import { registerErrorHandling } from "./plugins/errors";
 import { registerOpenApi } from "./plugins/openapi";
+import { registerOpinions } from "./plugins/opinions";
 import { registerPrisma } from "./plugins/prisma";
 import { registerUsers } from "./plugins/users";
 import { API_VERSION } from "./version";
@@ -42,6 +46,8 @@ export interface BuildAppOptions {
   logger?: boolean | Record<string, unknown>;
   /** Publica `/api/v1/docs`; por defecto, en todo entorno menos producción. */
   docs?: boolean;
+  /** Tiempo máximo en ms para la sonda `/api/v1/health`; por defecto 2 000 ms. */
+  healthTimeoutMs?: number;
 }
 
 export function buildApp(options: BuildAppOptions) {
@@ -52,6 +58,9 @@ export function buildApp(options: BuildAppOptions) {
     logger: options.logger ?? loggerOptions(env),
     bodyLimit: 64 * 1024,
     trustProxy: false,
+    requestTimeout: 10_000,
+    connectionTimeout: 5_000,
+    keepAliveTimeout: 5_000,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -60,6 +69,7 @@ export function buildApp(options: BuildAppOptions) {
   registerErrorHandling(app);
   registerPrisma(app, { client: options.prisma });
   registerAuth(app, env);
+  registerOpinions(app);
   registerUsers(app);
 
   if (docs) {
@@ -78,9 +88,12 @@ export function buildApp(options: BuildAppOptions) {
     global: false,
   });
 
-  app.register(healthRoutes, { prefix: "/api/v1" });
+  app.register(healthRoutes, { prefix: "/api/v1", timeoutMs: options.healthTimeoutMs });
   app.register(authRoutes, { prefix: "/api/v1" });
   app.register(meRoutes, { prefix: "/api/v1" });
+  app.register(opinionRoutes, { prefix: "/api/v1" });
+  app.register(workRoutes, { prefix: "/api/v1" });
+  app.register(feedRoutes, { prefix: "/api/v1" });
   app.register(userRoutes, { prefix: "/api/v1" });
 
   return app;
