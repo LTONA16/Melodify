@@ -194,7 +194,7 @@ Confirma el borrado de cuenta contra `DELETE /users/me`. En éxito, cierra la se
 
 ## Borradores (`DraftStore`)
 
-`DraftStore` vive en el punto de composición, por encima de `AuthGate`, y por eso sobrevive a la vuelta a Acceso. Guarda, por acción, `{ texto, rating, obra, idempotencyKey }` y se descarta al confirmar el envío, al cambiar de cuenta (BR6.5) o cuando la persona lo borra. Nunca se escribe en el almacenamiento seguro ni se envía a la API hasta que la persona confirma (BR4.8). `OpinionEditor` y `CommentThread` leen su borrador al montarse, así que tras reautenticar la persona encuentra lo que escribió y confirma con la misma clave.
+`DraftStore` vive en el punto de composición, por encima de `AuthGate`, y por eso sobrevive a la vuelta a Acceso. Guarda, por acción, `{ texto, rating, obra, idempotencyKey }`, con la clave solo cuando la acción la lleva (comentarios), y se descarta al confirmar el envío, al cambiar de cuenta (BR6.5) o cuando la persona lo borra. Nunca se escribe en el almacenamiento seguro ni se envía a la API hasta que la persona confirma (BR4.8). `OpinionEditor` y `CommentThread` leen su borrador al montarse, así que tras reautenticar la persona encuentra lo que escribió y confirma con lo que conservó el borrador.
 
 ## Validación de formularios
 

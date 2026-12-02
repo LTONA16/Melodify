@@ -76,8 +76,8 @@ rules:
     logic: >
       IF la renovación devuelve 401 THEN se borran los tokens, se publica
       `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el
-      borrador de la acción en curso (texto, valoración, obra y clave de
-      idempotencia) se entrega al dueño de borradores de la app, que vive por
+      borrador de la acción en curso (texto, valoración, obra y, si la acción la
+      lleva, la clave de idempotencia) se entrega al dueño de borradores de la app, que vive por
       encima de la cáscara y sobrevive a la vuelta a Acceso. Tras reautenticar, la
       app vuelve a la pantalla de origen con el borrador restaurado y la persona
       confirma el envío; no se reenvía sola.
@@ -339,7 +339,9 @@ rules:
     logic: >
       IF la escritura falla THEN el editor sigue abierto, el texto y la valoración
       se conservan, el mensaje aparece bajo el campo o junto al botón y
-      «Reintentar» repite el envío con la misma clave de BR4.2.
+      «Reintentar» repite el envío. Un comentario reutiliza la misma clave de
+      BR4.2; una opinión no la lleva y, si el primer intento llegó a crearse, el
+      `409` de unicidad lo revela (BR4.6).
     violation_behaviour: no se cierra la pantalla ni se limpia el formulario
     source: FR7.1, AC7.1.2
 
@@ -390,8 +392,9 @@ rules:
     trigger: desmontaje del editor por caducidad de sesión o navegación
     logic: >
       IF un editor con contenido se desmonta sin envío confirmado THEN su borrador
-      (texto, valoración, obra y clave de idempotencia) queda en el dueño de
-      borradores, que vive en el punto de composición por encima de la cáscara.
+      (texto, valoración, obra y, solo en comentarios, la clave de idempotencia)
+      queda en el dueño de borradores, que vive en el punto de composición por
+      encima de la cáscara.
       Se descarta al confirmar el envío, al cambiar de cuenta o cuando la persona
       lo borra; nunca se guarda en el almacenamiento seguro ni se envía a la API
       hasta que la persona confirma.
@@ -470,7 +473,9 @@ rules:
     logic: >
       IF una escritura fue confirmada antes del corte THEN sigue en el contenido
       tras la recuperación y no se reenvía sola; si el corte ocurrió durante el
-      envío, la clave de idempotencia evita el duplicado al reintentar.
+      envío de un comentario, la clave de idempotencia evita el duplicado al
+      reintentar, y si ocurrió durante la creación de una opinión, el `409` de
+      unicidad lo revela y se ofrece editarla.
     violation_behaviour: no se muestra un aviso de pérdida por datos que el servicio sí guardó
     source: AC7.2.3, FR5.2
 
@@ -588,7 +593,7 @@ rules:
 | Sesión | BR1.1–BR1.7 | Tokens en almacenamiento seguro, confirmación al arrancar, entrada y salida reales, renovación única, separación de Spotify |
 | Transporte y errores | BR2.1–BR2.7 | Base `/api/v1`, límite de 10 s, clasificación de fallos, mensajes en español, error frente a vacío, registro sin datos personales |
 | Lectura y cursor | BR3.1–BR3.7 | Modelo suscrito, páginas de 20 hasta 50, estado vacío con texto propio, «Cargar más» sin duplicados, mapeo de vistas, valoración con paso de 0,5 |
-| Escrituras | BR4.1–BR4.8 | Sesión obligatoria, idempotencia por clave estable, bloqueo de la acción, texto conservado, reflejo inmediato, duplicado explicado, validación previa, borrador que sobrevive |
+| Escrituras | BR4.1-BR4.8 | Sesión obligatoria, clave de idempotencia en comentarios, bloqueo de la acción, texto conservado, reflejo inmediato, duplicado explicado, validación previa, borrador que sobrevive |
 | Degradación | BR5.1–BR5.7 | Respaldo de solo lectura con sesión recordada, bloqueo de escrituras, «Reintentar» con salud (503 = base caída), sustitución por datos frescos, nada confirmado se presenta como perdido |
 | Pantallas | BR6.1–BR6.6 | Acceso real, perfil propio y ajeno, detalle por tipo e identificador opaco, actividad pública agrupada, reinicio al cambiar de cuenta, recuento solo con fuente |
 

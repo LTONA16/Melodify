@@ -61,7 +61,7 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 3. Con un par nuevo, lo guarda, sustituye el token en memoria y repite la operación original **una sola vez**.
 4. Si la operación repetida vuelve a dar `401`, no se reintenta otra vez: se aplica BR1.5.
 5. Si la renovación devuelve `401` (refresh rotado, revocado o caducado), se borra el par, se publica `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el borrador en curso (texto, valoración, obra y clave) se entrega al dueño de borradores, que vive por encima de la cáscara y sobrevive a la vuelta a Acceso (BR4.8).
-6. Tras reautenticar, la app vuelve a la pantalla de origen con el borrador restaurado; la persona confirma el envío y se reutiliza la misma clave, así que no se duplica nada (BR1.5, BR4.2).
+6. Tras reautenticar, la app vuelve a la pantalla de origen con el borrador restaurado; la persona confirma el envío. Un comentario reutiliza la misma clave y no se duplica; una opinión no lleva clave y, si ya se había creado, el `409` lo revela y se ofrece editarla (BR1.5, BR4.2, BR4.6).
 7. Si la renovación falla por red, no se cierra la sesión: la operación termina como `unreachable` (BR2.2) y se ofrece «Reintentar».
 
 ### WF-U5-04 — Salir
@@ -97,7 +97,7 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 3. El botón de guardar queda deshabilitado mientras el envío está en curso y el resto de la pantalla sigue navegable (BR4.3).
 4. Un `201`/`200` incorpora la opinión al modelo de lectura y notifica (BR4.5); el editor se cierra y se confirma la acción.
 5. Un `422` pinta el mensaje bajo el campo que nombra el servicio; un `409` explica que ya existe una opinión de esa obra para esa cuenta y ofrece editarla (BR4.6).
-6. Un fallo de red conserva texto y valoración, muestra el aviso con «Reintentar» y repite con la misma clave (BR4.4).
+6. Un fallo de red conserva texto y valoración, muestra el aviso con «Reintentar» y repite el envío; si el primer intento llegó a crear la opinión, el `409` de unicidad lo revela y se ofrece editarla (BR4.4, BR4.6).
 
 ### WF-U5-08 — Comentar con idempotencia
 
@@ -188,14 +188,14 @@ stateDiagram-v2
     idle --> submitting: confirmar con datos válidos
     submitting --> confirmed: 2xx
     submitting --> failed: 422, 409, 5xx o sin respuesta
-    failed --> submitting: «Reintentar» con la misma clave
+    failed --> submitting: «Reintentar» (misma clave si la lleva)
     failed --> idle: la persona cambia el texto
     submitting --> blocked: 401 y renovación imposible
     blocked --> submitting: reautenticada, borrador restaurado y confirmada
     confirmed --> idle: editor cerrado o compositor limpio
 ```
 
-Text fallback: una acción empieza en `idle`. Al confirmar con datos válidos pasa a `submitting`, donde su botón queda deshabilitado. Un `2xx` la deja en `confirmed` y el resultado entra en el modelo de lectura. Cualquier fallo la deja en `failed` conservando el texto; «Reintentar» vuelve a `submitting` con la misma clave y editar el texto vuelve a `idle`, que invalida la clave. Si la sesión caduca a mitad, el estado es `blocked`: el borrador queda en el dueño de borradores, la app muestra Acceso y, tras reautenticar, vuelve a la pantalla con el borrador restaurado; solo entonces la persona confirma y se pasa a `submitting` con la misma clave.
+Text fallback: una acción empieza en `idle`. Al confirmar con datos válidos pasa a `submitting`, donde su botón queda deshabilitado. Un `2xx` la deja en `confirmed` y el resultado entra en el modelo de lectura. Cualquier fallo la deja en `failed` conservando el texto; «Reintentar» vuelve a `submitting` reutilizando la clave cuando la acción la lleva (comentarios) y editando el texto se vuelve a `idle`, que invalida la clave. Si la sesión caduca a mitad, el estado es `blocked`: el borrador queda en el dueño de borradores, la app muestra Acceso y, tras reautenticar, vuelve a la pantalla con el borrador restaurado; solo entonces la persona confirma.
 
 ## Estados de pantalla
 
@@ -266,7 +266,7 @@ No aplica: U5 no posee entidades ni esquema. Las vistas que consume (`UserView`,
 
 | Condición | Qué hace el adaptador | Regla |
 |---|---|---|
-| Doble toque en guardar o comentar | Reutiliza la clave y bloquea el botón; no duplica | BR4.2, BR4.3 |
+| Doble toque en guardar o comentar | Bloquea el botón; el comentario reutiliza la clave y la opinión cae en el `409` de unicidad | BR4.2, BR4.3, BR4.6 |
 | Sesión expirada a mitad de un envío | El borrador queda en su dueño, la app muestra Acceso y, tras reautenticar, se restaura para confirmar | BR1.5, BR4.4, BR4.8 |
 | Servicio caído al abrir una pantalla | Respaldo de solo lectura con aviso y «Reintentar» | BR5.1, BR5.4 |
 | Base caída (salud `503`) | Se mantiene el bloqueo de escritura; el 503 es la única señal, no hay `degraded` | BR5.7 |
