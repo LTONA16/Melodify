@@ -3,34 +3,41 @@
 ## Sources
 
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/construction/u5-app-adapter/functional-design/functional-spec.md`: recorridos y máquinas de estado que estos componentes implementan.
-- `aidlc/spaces/default/intents/261125-melodify-api-backend/construction/u5-app-adapter/functional-design/rules.md`: BR1.1–BR6.5.
+- `aidlc/spaces/default/intents/261125-melodify-api-backend/construction/u5-app-adapter/functional-design/rules.md`: BR1.1–BR6.6.
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/inception/refined-mockups/interaction-spec.md`: props, estados, accesibilidad y ejemplos de uso de cada componente.
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/inception/refined-mockups/design-system-mapping.md`: reutilización, frontera `app/src/data/` y papel de `content-store` como respaldo.
-- `app/src/bootstrap/{App.tsx,instances.ts,session.ts,shell-services.ts}`, `app/src/state/*`, `app/src/screens/*`, `app/src/comments/createCommentsController.ts`: piezas existentes y sus puertos.
-- `packages/app-session/src/{app-session.ts,session-record.ts,secure-store-adapter.ts}` y `packages/content-store/src/store.ts`: contratos actuales que U5 evoluciona o envuelve.
+- `apps/api/src/modules/{auth,me,users,opinions,engagement,feed,feed,works,activity,health}/routes.ts`: rutas y cuerpos realmente publicados.
+- `packages/contracts/src/{schemas,views}.ts` y `apps/api/src/lib/text.ts`: topes y rangos que la app valida antes de enviar.
+- `app/src/bootstrap/{App.tsx,instances.ts,session.ts,shell-services.ts}`, `app/src/state/*`, `app/src/screens/*` (incluidas `detalle-obra`, `detalle-opinion`, `actividad` y `crear`) y `app/src/comments/createCommentsController.ts`: piezas existentes y sus puertos.
+- `packages/app-session/src/*`, `packages/activity/src/types.ts`, `packages/design-system/src/models.ts` y `packages/content-store/src/store.ts`: contratos actuales que U5 evoluciona o envuelve.
 
 ## Jerarquía de componentes
 
 ```
 App (punto de composición)
-├── AuthGate (nuevo, sesión confirmada)
-│   ├── Login / AccountForm (existente, entrada real)
-│   └── Shell
+├── AuthGate (sesión de Melodify obligatoria para toda la cáscara)
+│   ├── AccountForm / Acceso — estado signedOut o expired
+│   └── Shell — estado signedIn
 │       ├── AppHeader
 │       ├── OfflineBanner (existente, ampliado con salud y bloqueo)
-│       └── pestañas
-│           ├── Inicio → FeedList (existente, cursor + estados)
-│           ├── Explorar → búsqueda de Spotify (intacta)
-│           ├── Crear → OpinionEditor (existente, envío real)
-│           ├── Actividad → ActivityList (existente, cursor + estados)
-│           └── Perfil → ProfileView (existente, identidad real)
-│               └── DetalleOpinion
-│                   ├── OpinionCard (compartida, existente)
-│                   └── CommentThread (existente, cursor + idempotencia)
-└── (fuera de la cáscara) ConfirmDeleteDialog
+│       ├── pestañas
+│       │   ├── Inicio → FeedList (existente, cursor + estados)
+│       │   ├── Explorar → búsqueda de Spotify (intacta) + tarjetas de obra
+│       │   ├── Crear → OpinionEditor (existente, envío real)
+│       │   ├── Actividad → ActivityList (existente, cursor + estados)
+│       │   └── Perfil → ProfileView (existente, identidad real)
+│       └── pantallas apiladas
+│           ├── DetalleObra (existente, desde Explorar o una tarjeta)
+│           │   └── OpinionCard (compartida, existente)
+│           └── DetalleOpinion (existente, desde una tarjeta)
+│               ├── OpinionCard (compartida, existente)
+│               └── CommentThread (existente, cursor + idempotencia)
+└── ConfirmDeleteDialog (sobre la cáscara, cierra sesión al borrar)
 ```
 
-U5 no crea pantallas nuevas: sustituye la fuente de datos que hay detrás de las seis pantallas existentes y añade el aviso de sesión `AuthGate`. La tarjeta de opinión sigue siendo el componente compartido de `app/src/components/` y ninguna pantalla la reimplementa.
+**La sesión de Melodify es obligatoria para toda la cáscara.** Todas las rutas de lectura y escritura del contrato llevan `authenticate`, así que sin sesión no hay Inicio, ni Actividad, ni detalle que mostrar: `AuthGate` no es un guardián de botones, es la puerta de entrada. `signedOut` y `expired` pintan Acceso; `checking` pinta Acceso con el aviso de comprobación; `signedIn` pinta la `Shell`. La sesión de **Spotify** sigue siendo independiente y opcional: la app se recorre con la cuenta real de demostración (`demo`/`demo`) sembrada por el servicio (`SEED_DEMO`), Explorar y Crear funcionan con el catálogo de ejemplo y publicar no exige Spotify (regla afirmada en `project.md`). El respaldo local de BR5.1 solo es alcanzable con una sesión recordada, y así queda escrito.
+
+U5 no crea pantallas nuevas: sustituye la fuente de datos de las ocho pantallas existentes (Inicio, Explorar, Crear, Actividad, Perfil, Acceso, Detalle de obra y Detalle de opinión) y añade la puerta de sesión `AuthGate`. La tarjeta de opinión sigue siendo el componente compartido de `app/src/components/` y ninguna pantalla la reimplementa.
 
 ## Capa de datos (`app/src/data/`)
 
@@ -38,35 +45,40 @@ La app es hoy síncrona sobre `ContentStore`; la API es asíncrona. U5 introduce
 
 | Pieza | Responsabilidad | Depende de |
 |---|---|---|
-| `HttpClient` | Construir la petición a `/api/v1`, adjuntar el token de acceso, aplicar el límite de 10 s y clasificar la respuesta (`ok`, `validation`, `session`, `client`, `server`, `unreachable`) | Configuración del servicio, tokens en memoria, logger |
-| `SessionTokens` | Leer, guardar y borrar el par real en `expo-secure-store` bajo su propia clave; mantener el acceso en memoria; renovar una sola vez | Almacenamiento seguro, `HttpClient` |
-| `ContentGateway` | Publicar el modelo de lectura por recurso (`loading`/`ready`/`empty`/`error`/`offline`), paginar con cursor y ejecutar los comandos asíncronos | `HttpClient`, `SessionTokens`, `ContentStore` como respaldo, `ServiceAvailability` |
-| `ServiceAvailability` | Sostener `online`/`offline`/`retrying` y consultar `GET /health` | `HttpClient` |
-| `ViewMapper` | Traducir `UserView`, `OpinionView`, `CommentView`, `ActivityView` y páginas a las vistas de los puertos | `@melodify/contracts` (solo tipos) |
+| `HttpClient` | Transporte puro: construir la petición a `/api/v1`, aplicar el límite de 10 s y clasificar la respuesta (`ok`, `validation`, `session`, `client`, `server`, `unreachable`). No conoce tokens ni sesión. | Configuración del servicio, logger |
+| `SessionStore` | Único dueño del par real en `expo-secure-store` (clave propia) y de la instantánea de identidad (`userId`, `handle`, `displayName`, `startedAt`) que permite arrancar sin red. Mantiene el acceso en memoria y **publica el estado de sesión** (`checking`, `signedIn`, `signedOut`, `expired`). No hace HTTP. | Almacenamiento seguro, logger |
+| `ApiClient` | Toda petición autenticada: pide el acceso a `SessionStore`, y ante un `401` ejecuta **el bucle de renovación** —`POST /auth/refresh`, guardar el par nuevo, repetir la petición original una sola vez— con una sola renovación en vuelo aunque varios recursos reciban `401` a la vez. Si el refresh se rechaza, ordena a `SessionStore` borrar y publicar `expired`; si falla por red, devuelve `unreachable` sin tocar la sesión. No se aplica a `login`, `register`, `refresh` ni `logout`. | `HttpClient`, `SessionStore` |
+| `SessionController` | Secuencia de arranque y de entrada: restaurar, verificar con `GET /me`, entrar, salir y borrar cuenta. Decide qué se publica y en qué orden, pero no habla HTTP ni toca el almacenamiento por su cuenta. | `SessionStore`, `ApiClient` |
+| `ContentGateway` | Modelo de lectura suscrito por recurso (`loading`/`ready`/`empty`/`error`/`offline`), paginación por cursor y comandos asíncronos de contenido. | `ApiClient`, `ContentStore` (respaldo), `ServiceAvailability`, `ViewMapper`, `DraftStore` |
+| `ServiceAvailability` | Sostiene `online`/`offline`/`retrying`, recibe el resultado de cada lectura y consulta `GET /health`. | `HttpClient` |
+| `DraftStore` | Dueño de los borradores de acción por encima de la cáscara (BR4.8). | — |
+| `ViewMapper` | Traducción pura de `UserView`, `OpinionView`, `CommentView`, `ActivityView` y páginas a las vistas de los puertos (BR3.6). | `@melodify/contracts` (solo tipos) |
 
 **Por qué un `ContentGateway` y no un `ContentStore` remoto:** `ContentStore` responde de forma síncrona y su modelo es el de un almacén en memoria. Un almacén HTTP no puede responder igual sin mentir en el primer render. El gateway conserva la forma que las pantallas ya entienden —suscripción más instantánea— pero la instantánea lleva estado, y los comandos devuelven un resultado con código en vez de un valor inmediato. `ContentStore` no se toca: queda detrás como respaldo de solo lectura (BR5.1).
+
+**Por qué el bucle de renovación vive en `ApiClient`:** es el único punto por el que pasa toda petición autenticada, así que un solo candado de renovación cubre feed, detalle, actividad, perfil y comandos sin repetir lógica. `HttpClient` no sabe de sesión (no hay ciclo), `SessionStore` no sabe de HTTP (no hay ciclo) y `ContentGateway` no decide renovaciones: solo recibe `unreachable` o `session`. La verificación del arranque usa el mismo camino, de modo que un `GET /me` con el acceso caducado se renueva igual que cualquier lectura.
 
 ## Componentes
 
 ### `AuthGate` (nuevo)
 
-Envuelve las acciones que escriben y decide si hay sesión confirmada. No intercepta la navegación normal: la app sigue entrando a Inicio sin sesión de Spotify, pero publicar, comentar, dar me gusta, seguir y editar exigen sesión de Melodify.
+Puerta de la cáscara. Con sesión confirmada pinta `children`; sin ella, Acceso. No hay navegación paralela sin sesión.
 
 | Prop | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
-| `session` | vista de sesión de la app | sí | Estado vigente publicado por `SessionTokens` |
-| `availability` | `online` \| `offline` | sí | Distingue sesión vencida de servicio caído |
-| `onReauth` | acción | sí | Lleva a Acceso conservando la acción pendiente |
-| `children` | contenido | sí | Acción o pantalla protegida |
+| `session` | `checking` \| `signedIn` \| `signedOut` \| `expired` | sí | Estado publicado por `SessionStore` |
+| `identity` | `{ userId, handle, displayName }` o nulo | no | Instantánea del registro seguro, para nombrar a la persona al arrancar sin red |
+| `onSignIn` | `(handle, password) => Promise<resultado>` | sí | Entrada real contra `POST /auth/login` |
+| `children` | contenido | sí | La `Shell` completa |
 
 | Estado | Cuándo | Qué se pinta |
 |---|---|---|
-| `default` | sesión confirmada | El contenido, sin aviso |
-| `checking` | comprobando la sesión al arrancar | Aviso discreto de comprobación, sin bloquear la lectura |
-| `expired` | renovación imposible | Aviso en español con «Iniciar sesión» |
-| `offline` | servicio caído | Aviso de degradación, sin culpar a la sesión |
+| `checking` | arranque con par guardado | Acceso con «Comprobando tu sesión…»; no se pinta la cáscara |
+| `signedOut` | sin par, o salida | Acceso limpio |
+| `expired` | renovación rechazada | Acceso con «Tu sesión ha caducado. Vuelve a entrar.» y el handle ya escrito |
+| `signedIn` | cuenta propia confirmada, o arranque sin red con sesión recordada | La `Shell`; si no hay red, con el respaldo y el aviso |
 
-Accesibilidad: el aviso de caducidad se anuncia como alerta y el de comprobación como estado; el foco va al botón de acceso solo cuando la sesión expira.
+Accesibilidad: el aviso de caducidad se anuncia como alerta y el de comprobación como estado; el foco va al campo de handle al montar Acceso, y al botón de entrar solo cuando la sesión caduca.
 
 ### `OfflineBanner` (existente, se amplía)
 
@@ -74,12 +86,12 @@ Hoy refleja solo la red del dispositivo. Pasa a reflejar la disponibilidad del s
 
 | Prop | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
-| `available` | booleano | sí | Resultado de `ServiceAvailability` |
+| `available` | booleano | sí | `ServiceAvailability` en `online` |
 | `retrying` | booleano | no | Comprobación en curso |
 | `readOnly` | booleano | no | Bloquea las escrituras mientras falla |
 | `onRetry` | acción | sí | Comprueba la salud y relanza la lectura |
 
-Textos: oculto mientras el servicio responde; «El servicio no responde. Estás viendo contenido de ejemplo.» con «Reintentar» en `offline`; «Comprobando el servicio…» en `retrying`. El aviso va bajo la cabecera, nunca como modal, y no roba el foco al aparecer.
+Textos: oculto mientras el servicio responde; «El servicio no responde. Estás viendo contenido de ejemplo.» con «Reintentar» en `offline`; «Comprobando el servicio…» en `retrying`. El aviso va bajo la cabecera, nunca como modal, y no roba el foco al aparecer. Desaparece en cuanto una lectura responde, sin esperar a «Reintentar» (BR5.5).
 
 ### `FeedList` / Inicio (existente, cambia su fuente)
 
@@ -98,16 +110,37 @@ Recibe la página del gateway en lugar de la instantánea síncrona del almacén
 - **Error:** aviso con «Reintentar»; nunca se confunde con el vacío.
 - **Accesibilidad:** «Cargar más» y «Reintentar» alcanzables con Tab; el lector anuncia el número de elementos añadidos.
 
-### `CommentThread` (existente, cambia su fuente)
+### `DetalleObra` (existente, cambia su fuente)
+
+Pantalla apilada desde Explorar o desde una tarjeta. Es la que sostiene AC3.3.2, así que tiene contrato propio.
 
 | Prop | Tipo | Obligatoria | Descripción |
+|---|---|---|---|
+| `work` | `{ type, externalId, title, artist }` | sí | Identidad recibida; `externalId` se envía opaco |
+| `opinions` | lista de opiniones | sí | Página acumulada de `/works/:type/:externalId/opinions` |
+| `status` | estados del recurso | sí | Igual que el feed |
+| `cursor` | texto o nulo | no | Cursor siguiente |
+| `average` | número o nulo | no | Media de las opiniones cargadas |
+| `onLoadMore` / `onRetry` | acciones | no | Página siguiente / repetición |
+
+- **Cabecera:** título y artista tal como llegan en las opiniones; si aún no hay ninguna, los de la obra elegida en Explorar.
+- **Media y recuento:** mientras quede cursor, «Media de las opiniones cargadas» y el número de cargadas; al agotar el cursor, «Media de las N opiniones» (BR6.3, BR6.6). Nunca se inventa un total.
+- **Vacío:** «Todavía no hay opiniones de esta obra.» con acción «Publicar la primera opinión» que abre Crear con la obra precargada.
+- **Error:** aviso con «Reintentar», distinto del vacío.
+
+### `DetalleOpinion` y `CommentThread` (existentes, cambian su fuente)
+
+`DetalleOpinion` recibe la opinión del recurso `opinion:<id>` y entrega a `CommentThread` su página de comentarios.
+
+| Prop (`CommentThread`) | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
 | `comments` | lista de comentarios | sí | Página acumulada |
 | `status` | estados del recurso | sí | Igual que el feed |
 | `cursor` | texto o nulo | no | Cursor siguiente |
-| `onSubmit` | acción asíncrona | sí | Envía texto validado y clave de idempotencia |
+| `onSubmit` | acción asíncrona | sí | Envía texto validado y `idempotencyKey` |
 | `onLoadMore` / `onRetry` | acciones | no | Página siguiente / repetición |
 
+- **Orden:** el que llega del servicio (más reciente a más antiguo, empates por identificador); la app no reordena.
 - **Vacío:** «Todavía no hay comentarios. Sé el primero en comentar.»
 - **Envío:** el botón se deshabilita solo durante el envío; el compositor conserva el texto si falla y ofrece «Reintentar» con la misma clave.
 - **Accesibilidad:** el compositor es un formulario etiquetado «Escribe un comentario»; tras publicar, el foco va al comentario nuevo; tras un error, al campo.
@@ -119,14 +152,28 @@ Recibe la página del gateway en lugar de la instantánea síncrona del almacén
 | `workType` | `cancion` \| `album` \| `artista` | sí | Tipo de obra |
 | `workId` | texto | sí | Identificador externo opaco, sin normalizar |
 | `workTitle` / `workArtist` | texto | sí | Metadatos de la obra elegida en el catálogo |
-| `rating` | número | no | 0,5 a 5 en pasos de 0,5 |
-| `review` | texto | no | 1 a 2000 caracteres |
+| `rating` | número | sí | 0,5 a 5 en pasos de 0,5; sin valor no se envía |
+| `review` | texto | sí | 1 a 2000 caracteres visibles |
 | `mode` | `create` \| `edit` | no | Publicar o editar |
 | `onSubmit` | acción asíncrona | sí | Envía datos válidos y devuelve resultado |
 
 - **Envío:** el botón se deshabilita mientras dura; la pantalla sigue navegable; el texto y la valoración sobreviven a cualquier fallo.
-- **Duplicado:** un conflicto explica que ya hay una opinión de esa obra para esa cuenta y ofrece editarla en lugar de reintentar la creación.
+- **Duplicado:** un `409` explica que ya hay una opinión de esa obra para esa cuenta y ofrece editarla en lugar de reintentar la creación (BR4.6). La creación no lleva clave de idempotencia: la unicidad de autor y obra es la que protege.
 - **Accesibilidad:** grupo de valoración etiquetado y anunciado como número; el foco va al campo inválido tras un error.
+
+### `ActivityList` / Actividad (existente, cambia su fuente)
+
+| Prop | Tipo | Obligatoria | Descripción |
+|---|---|---|---|
+| `sections` | lista de grupos por día | sí | Derivada de la página acumulada |
+| `status` | estados del recurso | sí | Igual que el feed |
+| `cursor` | texto o nulo | no | Cursor siguiente |
+| `onLoadMore` / `onRetry` | acciones | no | Página siguiente / repetición |
+
+- **Mapeo:** los cinco `kind` del servicio se traducen a los cinco del modelo de la app (BR6.4): «Publicaste una opinión», «Editaste una opinión», «Te gustó una opinión», «Comentaste una opinión» y «Empezaste a seguir a @handle».
+- **Agrupación:** la app agrupa por día (hoy, ayer, fecha) conservando el orden recibido; el servicio no agrupa.
+- **Modelo:** U5 amplía `ActivityEventKind` en `packages/activity` y `ActivityEventSummary.kind` en `packages/design-system` a los cinco valores; `ActivityRow` gana icono y descripción para `opinionEdited` y `followed`. Las pruebas existentes de tres tipos se amplían a cinco.
+- **Vacío:** «Todavía no hay actividad pública.»; **error:** aviso con «Reintentar».
 
 ### `ProfileView` (existente, identidad real)
 
@@ -139,11 +186,15 @@ Recibe la página del gateway en lugar de la instantánea síncrona del almacén
 
 - Envía las credenciales al adaptador y decide con el código de respuesta; no compara credenciales en la app.
 - El error de credenciales se pinta bajo Contraseña; el de servicio, bajo el botón con «Reintentar», sin borrar ningún campo.
-- El botón no se deshabilita al fallar: «Reintentar» repite la entrada con lo escrito.
+- El botón no se deshabilita al fallar: «Reintentar» repite la entrada con lo escrito. La contraseña se envía sin recortar espacios.
 
 ### `ConfirmDeleteDialog` (existente, conecta borrado)
 
 Confirma el borrado de cuenta contra `DELETE /users/me`. En éxito, cierra la sesión y vuelve a Acceso; en fallo, muestra el mensaje en español y deja cerrar sin borrar. El texto explica el plazo máximo de 30 días antes de confirmar.
+
+## Borradores (`DraftStore`)
+
+`DraftStore` vive en el punto de composición, por encima de `AuthGate`, y por eso sobrevive a la vuelta a Acceso. Guarda, por acción, `{ texto, rating, obra, idempotencyKey }` y se descarta al confirmar el envío, al cambiar de cuenta (BR6.5) o cuando la persona lo borra. Nunca se escribe en el almacenamiento seguro ni se envía a la API hasta que la persona confirma (BR4.8). `OpinionEditor` y `CommentThread` leen su borrador al montarse, así que tras reautenticar la persona encuentra lo que escribió y confirma con la misma clave.
 
 ## Validación de formularios
 
@@ -152,13 +203,13 @@ Confirma el borrado de cuenta contra `DELETE /users/me`. En éxito, cierra la se
 | Handle (alta y acceso) | 3–30 caracteres, letras, números y guion bajo | «El handle debe tener entre 3 y 30 caracteres y solo admite letras, números y guion bajo.» |
 | Nombre visible | 1–40 caracteres | «Escribe un nombre visible de hasta 40 caracteres.» |
 | Contraseña (alta) | 8–128 caracteres | «La contraseña debe tener al menos 8 caracteres.» |
-| Contraseña (acceso) | no vacía | «Escribe tu contraseña.» |
-| Valoración | 1–5 en pasos de 0,5 | «Elige una valoración entre 1 y 5 estrellas.» |
-| Reseña | 1–2000 caracteres | «La reseña debe tener entre 1 y 2000 caracteres.» |
-| Comentario | 1–500 caracteres | «El comentario debe tener entre 1 y 500 caracteres.» |
-| Biografía | hasta 200 caracteres | «La biografía no puede superar los 200 caracteres.» |
+| Contraseña (acceso) | no vacía, sin recortar | «Escribe tu contraseña.» |
+| Valoración | 0,5–5 en pasos de 0,5 | «Elige una valoración entre 0,5 y 5 estrellas.» |
+| Reseña | 1–2000 caracteres visibles | «La reseña debe tener entre 1 y 2000 caracteres.» |
+| Comentario | 1–1000 caracteres visibles | «El comentario debe tener entre 1 y 1000 caracteres.» |
+| Biografía | 1–300 caracteres visibles | «La biografía debe tener entre 1 y 300 caracteres.» |
 
-La validación se dispara al abandonar el campo y al confirmar, nunca en cada pulsación. Los topes se leen de los valores compartidos (`MAX_OPINION_LENGTH`, `MAX_COMMENT_LENGTH` y los del contrato), no se escriben a mano. La app valida lo mismo que rechazaría el contrato, pero el mensaje que se pinta es el del servicio cuando el servicio responde `422`.
+La validación se dispara al abandonar el campo y al confirmar, nunca en cada pulsación. Los topes y el rango se toman del contrato (`ratingSchema`, `opinionInputSchema`, `commentInputSchema`, `displayNameSchema`, `passwordSchema`, `MAX_BIO_CHARS`), no de `MAX_OPINION_LENGTH` ni `MAX_COMMENT_LENGTH` de `content-store`: esas constantes son del catálogo de ejemplo (500 y 300) y no rigen contra la API. La app valida lo que rechazaría el contrato, pero el mensaje que se pinta es el del servicio cuando responde `422`.
 
 ## Puntos de integración con la API
 
@@ -166,17 +217,17 @@ La validación se dispara al abandonar el campo y al confirmar, nunca en cada pu
 |---|---|---|---|
 | Confirmar sesión | `GET /me` | arranque con par guardado | Publica la identidad; reinicia el contenido |
 | Entrar | `POST /auth/login` | Acceso | Guarda el par y publica `signedIn` |
-| Renovar | `POST /auth/refresh` | `401` de una operación | Sustituye el par y repite una vez |
+| Renovar | `POST /auth/refresh` | `401` de una operación (bucle de `ApiClient`) | Sustituye el par y repite una vez |
 | Salir | `POST /auth/logout` | «Cerrar sesión» | Borra el par y vacía el contenido |
 | Feed | `GET /feed` | Inicio | Recurso `feed` |
-| Opiniones de una obra | `GET /works/:type/:externalId/opinions` | detalle de obra | Recurso `work:<type>:<id>` |
-| Una opinión | `GET /opinions/:id` | detalle de opinión | Recurso `opinion:<id>` |
-| Comentarios | `GET /opinions/:id/comments` | detalle de opinión | Recurso `comments:<id>` |
+| Opiniones de una obra | `GET /works/:type/:externalId/opinions` | Detalle de obra | Recurso `work:<type>:<id>` |
+| Una opinión | `GET /opinions/:id` | Detalle de opinión | Recurso `opinion:<id>` |
+| Comentarios | `GET /opinions/:id/comments` | Detalle de opinión | Recurso `comments:<id>` |
 | Actividad | `GET /users/:handle/activity` | Actividad | Recurso `activity:<handle>` |
 | Perfil propio / ajeno | `GET /me`, `GET /users/:handle` | Perfil | Recurso `profile:<id>` |
-| Publicar | `POST /opinions` | Crear | Inserta en `feed` y en `work:<type>:<id>` |
+| Publicar | `POST /opinions` | Crear | Inserta en `feed` y en `work:<type>:<id>`; sin clave, el `409` protege el duplicado |
 | Editar opinión | `PATCH /opinions/:id` | Editar | Sustituye la opinión en todos los recursos que la contienen |
-| Comentar | `POST /opinions/:id/comments` | CommentThread | Añade a `comments:<id>` y sube el contador |
+| Comentar | `POST /opinions/:id/comments` con `idempotencyKey` en el cuerpo (1–128 caracteres) | CommentThread | Añade a `comments:<id>` y sube el contador |
 | Me gusta | `PUT`/`DELETE /opinions/:id/like` | tarjeta | Actualiza contador y marca en todas las copias |
 | Seguir | `PUT`/`DELETE /users/:handle/follow` | tarjeta o perfil | Actualiza marca y contadores |
 | Editar perfil | `PATCH /users/me` | Perfil propio | Sustituye la vista de perfil |
@@ -187,8 +238,8 @@ Reglas de la costura:
 
 - Una sola instancia de cada pieza, construida en `app/src/bootstrap/` y entregada a las pantallas como ya hace `ScreenDependencies`; ninguna pantalla construye su propio cliente.
 - El gateway nunca recibe el token de Spotify ni lo reenvía (BR1.7).
-- Los hooks existentes (`useContent`, `usePerfil`, `useDetalleOpinion`, `useActividad`, `useCardActions`, `createCommentsController`) pasan a leer del gateway; las vistas no cambian su forma salvo por el estado `offline` y el bloqueo de escritura.
-- `useCatalog` sigue pidiendo el recuento de opiniones a `countOpinions`; el gateway lo sirve del recurso de obra ya leído y no hace una petición por tarjeta.
+- Los hooks existentes (`useContent`, `usePerfil`, `useDetalleObra`, `useDetalleOpinion`, `useActividad`, `useCardActions`, `useCatalog`, `createCommentsController`) pasan a leer del gateway; las vistas no cambian su forma salvo por el estado `offline` y el bloqueo de escritura.
+- `useCatalog` deja de pintar recuentos en las tarjetas del catálogo: no hay ruta que devuelva el total de opiniones de una obra y pedirlo por tarjeta multiplicaría las peticiones. `countOpinions` se retira del camino remoto; el único recuento es el del `DetalleObra`, calculado sobre sus páginas cargadas y etiquetado como tal mientras quede cursor (BR6.6). `content-store` conserva `countOpinions` para el respaldo local.
 
 ## Assumptions & Open Questions
 

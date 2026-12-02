@@ -39,11 +39,11 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 ### WF-U5-01 — Arranque con sesión recordada
 
 1. La app arranca y el adaptador consulta el almacenamiento seguro por su clave de sesión (BR1.1).
-2. Sin par guardado, publica `signedOut` y la app muestra Acceso; el arranque no pide nada al servicio.
+2. Sin par guardado, publica `signedOut` y la app muestra Acceso; el arranque no pide nada al servicio. Sin sesión de Melodify no hay navegación: todas las lecturas del contrato exigen autenticación, así que Inicio no se pinta con datos inventados.
 3. Con par guardado, publica `checking` y solicita la cuenta propia (`GET /me`) con el token de acceso.
 4. Un `200` publica `signedIn` con el identificador real de la cuenta (BR1.2) y el contenido empieza a pedirse.
 5. Un `401` dispara la renovación de WF-U5-03. Si la renovación falla, se borra el par y se muestra Acceso (BR1.5).
-6. Un fallo de red en la comprobación **no** cierra la sesión: se mantiene el par y se entra en `offline` con respaldo (BR5.1).
+6. Un fallo de red en la comprobación **no** cierra la sesión: se mantiene el par y se entra en `offline` con respaldo, porque la sesión ya estaba recordada (BR5.1).
 
 ### WF-U5-02 — Entrar con una cuenta real
 
@@ -60,8 +60,9 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 2. Si la operación no es ya la renovación, el adaptador envía `POST /auth/refresh` con el refresh guardado (BR1.4).
 3. Con un par nuevo, lo guarda, sustituye el token en memoria y repite la operación original **una sola vez**.
 4. Si la operación repetida vuelve a dar `401`, no se reintenta otra vez: se aplica BR1.5.
-5. Si la renovación devuelve `401` (refresh rotado, revocado o caducado), se borra el par, se publica `signedOut` y la app vuelve a Acceso conservando lo escrito y la acción pendiente (BR1.5).
-6. Si la renovación falla por red, no se cierra la sesión: la operación termina como `unreachable` (BR2.2) y se ofrece «Reintentar».
+5. Si la renovación devuelve `401` (refresh rotado, revocado o caducado), se borra el par, se publica `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el borrador en curso (texto, valoración, obra y clave) se entrega al dueño de borradores, que vive por encima de la cáscara y sobrevive a la vuelta a Acceso (BR4.8).
+6. Tras reautenticar, la app vuelve a la pantalla de origen con el borrador restaurado; la persona confirma el envío y se reutiliza la misma clave, así que no se duplica nada (BR1.5, BR4.2).
+7. Si la renovación falla por red, no se cierra la sesión: la operación termina como `unreachable` (BR2.2) y se ofrece «Reintentar».
 
 ### WF-U5-04 — Salir
 
@@ -121,9 +122,19 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 2. `OfflineBanner` aparece bajo la cabecera con el aviso en español y «Reintentar»; no roba el foco (BR5.4).
 3. Mientras dura `offline`, publicar, comentar, dar me gusta, seguir y editar quedan bloqueados con explicación (BR5.3); la lectura sigue disponible.
 4. «Reintentar» pasa el aviso a «comprobando» y consulta `GET /health` (BR5.4).
-5. Solo `ok` con base arriba retira el aviso y relanza la lectura; `degraded` o un fallo mantienen el modo respaldo (BR5.7).
-6. La primera lectura con éxito sustituye el respaldo en todas las pantallas suscritas, sin reiniciar la app (BR5.5).
-7. Lo confirmado antes del corte sigue visible y no se reenvía solo (BR5.6).
+5. Una lectura que responde también devuelve la disponibilidad a `online`: retira el aviso, habilita la escritura y sustituye el respaldo (BR5.5), sin esperar a que alguien pulse «Reintentar».
+6. «Reintentar» solo hace falta cuando no hay ninguna lectura en curso: pasa el aviso a «comprobando» y consulta `GET /health`; un `200` con `status: "ok"` y `database: "up"` retira el aviso, relanza la lectura y habilita la escritura; un `503` (base caída) o un fallo mantienen el modo respaldo (BR5.7).
+7. La primera lectura con éxito sustituye el respaldo en todas las pantallas suscritas, sin reiniciar la app (BR5.5).
+8. Lo confirmado antes del corte sigue visible y no se reenvía solo (BR5.6).
+
+### WF-U5-11 — Leer la actividad pública
+
+1. Al abrir Actividad se pide `GET /users/:handle/activity?limit=20`, con el handle propio o el del perfil consultado.
+2. Un `200` con elementos traduce cada acción plana a un evento de la app según BR6.4: «Publicaste una opinión», «Editaste una opinión», «Te gustó una opinión», «Comentaste una opinión» o «Empezaste a seguir a @handle».
+3. El evento toma `opinionId` y `workTitle` de `subject` (para las tres primeras), el extracto de `subject.text` en los comentarios y el handle de `subject.handle` en los seguimientos. El `eventId` se deriva de tipo, fecha e identificador del sujeto, así que es estable entre páginas.
+4. La app agrupa por día (hoy, ayer, fecha) conservando el orden recibido y ofrece «Cargar más» con el cursor.
+5. Una página vacía con cursor nulo publica `empty` con «Todavía no hay actividad pública.»; un fallo publica `error` con «Reintentar» (BR2.6).
+6. Un tipo de acción desconocido no se pinta y no rompe la lista.
 
 ## Máquinas de estado
 
@@ -142,12 +153,12 @@ stateDiagram-v2
     signedIn --> renewing: 401 de una operación
     renewing --> signedIn: par nuevo y operación repetida
     renewing --> expired: refresh rechazado
-    renewing --> signedIn: fallo de red (par intacto)
-    expired --> signedOut: par borrado y Acceso mostrado
+    expired --> signingIn: «Iniciar sesión»
+    expired --> checking: arranque con par ya borrado
     signedIn --> signedOut: POST /auth/logout
 ```
 
-Text fallback: se arranca en `signedOut`. Con par guardado se pasa a `checking`, que termina en `signedIn` si la cuenta propia responde y en `renewing` si el acceso caducó. Entrar desde Acceso pasa por `signingIn`, que solo llega a `signedIn` con un `200` real. Cualquier operación autenticada que reciba `401` lleva a `renewing`; un par nuevo devuelve a `signedIn` y un refresh rechazado lleva a `expired`, que borra el par y desemboca en `signedOut`. Un fallo de red durante la renovación no cambia el estado de sesión. Salir va de `signedIn` a `signedOut` con independencia de la respuesta del servicio.
+Text fallback: se arranca en `signedOut`. Con par guardado se pasa a `checking`, que termina en `signedIn` si la cuenta propia responde y en `renewing` si el acceso caducó. Entrar desde Acceso pasa por `signingIn`, que solo llega a `signedIn` con un `200` real. Cualquier operación autenticada que reciba `401` lleva a `renewing`; un par nuevo devuelve a `signedIn`. Un refresh rechazado deja la app en `expired`: en el mismo paso se borra el par, el borrador se entrega a su dueño y se muestra Acceso, de modo que `expired` es el estado que acompaña a Acceso y no un compás de espera. Un fallo de red durante la renovación no cambia el estado de sesión. Salir va de `signedIn` a `signedOut` con independencia de la respuesta del servicio; desde `expired` se vuelve a entrar por `signingIn` o se arranca de cero en `checking`.
 
 ### Disponibilidad del servicio
 
@@ -155,13 +166,19 @@ Text fallback: se arranca en `signedOut`. Con par guardado se pasa a `checking`,
 stateDiagram-v2
     [*] --> online
     online --> offline: lectura sin respuesta (10 s)
+    offline --> online: lectura con respuesta
     offline --> retrying: «Reintentar»
-    retrying --> online: GET /health ok
-    retrying --> offline: degraded o fallo
+    retrying --> online: GET /health 200 ok
+    retrying --> offline: 503 o fallo
     online --> online: lectura con respuesta
 ```
 
-Text fallback: se arranca en `online` porque no hay motivo para desconfiar antes de la primera lectura. Un fallo de red lleva a `offline` y activa el respaldo. «Reintentar» pasa a `retrying`; solo una salud `ok` devuelve a `online` y sustituye el respaldo.
+Text fallback: se arranca en `online` porque no hay motivo para desconfiar antes de la primera lectura. Un fallo de red lleva a `offline` y activa el respaldo. Hay dos decisiones separadas y conviene no confundirlas:
+
+- **Frescura.** La gobiernan las lecturas: la primera lectura con éxito vuelve a `online`, retira el aviso y sustituye el respaldo en todas las pantallas (BR5.5); una lectura fallida vuelve a `offline`.
+- **Permiso de escritura.** Se levanta con una prueba real de servicio: una lectura con éxito o una salud `200 ok` con base arriba. Un `503` mantiene el bloqueo aunque el aviso ya se haya retirado por una lectura previa, y un fallo de red lo mantiene también (BR5.7).
+
+«Reintentar» pasa a `retrying` y consulta `GET /health`: un `200 ok` devuelve a `online` y relanza la lectura; un `503` o un fallo mantienen el modo respaldo.
 
 ### Escritura de una acción
 
@@ -174,11 +191,11 @@ stateDiagram-v2
     failed --> submitting: «Reintentar» con la misma clave
     failed --> idle: la persona cambia el texto
     submitting --> blocked: 401 y renovación imposible
-    blocked --> submitting: reautenticada, texto conservado
+    blocked --> submitting: reautenticada, borrador restaurado y confirmada
     confirmed --> idle: editor cerrado o compositor limpio
 ```
 
-Text fallback: una acción empieza en `idle`. Al confirmar con datos válidos pasa a `submitting`, donde su botón queda deshabilitado. Un `2xx` la deja en `confirmed` y el resultado entra en el modelo de lectura. Cualquier fallo la deja en `failed` conservando el texto; «Reintentar» vuelve a `submitting` con la misma clave y editar el texto vuelve a `idle`, que invalida la clave. Si la sesión caduca a mitad, el estado es `blocked` hasta reautenticar, sin perder lo escrito.
+Text fallback: una acción empieza en `idle`. Al confirmar con datos válidos pasa a `submitting`, donde su botón queda deshabilitado. Un `2xx` la deja en `confirmed` y el resultado entra en el modelo de lectura. Cualquier fallo la deja en `failed` conservando el texto; «Reintentar» vuelve a `submitting` con la misma clave y editar el texto vuelve a `idle`, que invalida la clave. Si la sesión caduca a mitad, el estado es `blocked`: el borrador queda en el dueño de borradores, la app muestra Acceso y, tras reautenticar, vuelve a la pantalla con el borrador restaurado; solo entonces la persona confirma y se pasa a `submitting` con la misma clave.
 
 ## Estados de pantalla
 
@@ -206,7 +223,7 @@ No aplica: U5 no posee entidades ni esquema. Las vistas que consume (`UserView`,
 | BR1.2 | La sesión recordada se confirma con `GET /me` antes de darla por buena |
 | BR1.3 | Entrar usa la cuenta real y publica la identidad de la respuesta |
 | BR1.4 | Un `401` se resuelve con una renovación y un reintento |
-| BR1.5 | Una renovación imposible cierra la sesión y conserva la acción pendiente |
+| BR1.5 | Una renovación imposible cierra la sesión, pero no pierde lo escrito |
 | BR1.6 | Salir revoca en el servicio y borra en el dispositivo |
 | BR1.7 | La sesión de Melodify y la de Spotify no se mezclan |
 | BR2.1 | Base `/api/v1`, token en rutas privadas, límite de 10 s |
@@ -224,41 +241,43 @@ No aplica: U5 no posee entidades ni esquema. Las vistas que consume (`UserView`,
 | BR3.6 | Las vistas del servicio se traducen a las vistas de la app |
 | BR3.7 | La valoración se conserva con su paso de 0,5 |
 | BR4.1 | Toda escritura exige sesión confirmada y su ruta |
-| BR4.2 | Cada envío lleva una clave de idempotencia estable |
+| BR4.2 | Un comentario lleva una clave de idempotencia estable en el cuerpo |
 | BR4.3 | Un envío bloquea su acción, no la pantalla |
 | BR4.4 | Un fallo de escritura no borra lo escrito |
 | BR4.5 | Lo confirmado se ve en todas las pantallas |
 | BR4.6 | Un duplicado se explica y se resuelve editando |
 | BR4.7 | La app valida antes de enviar lo que el contrato rechazaría |
+| BR4.8 | El dueño de borradores conserva lo escrito mientras la pantalla no exista |
 | BR5.1 | Sin servicio se lee del respaldo y se dice |
 | BR5.2 | El respaldo es de solo lectura y no se mezcla |
 | BR5.3 | Sin servicio, las escrituras quedan bloqueadas con explicación |
 | BR5.4 | «Reintentar» comprueba la salud y recarga |
 | BR5.5 | Lo fresco sustituye al respaldo en todas las pantallas |
 | BR5.6 | Lo confirmado no se presenta como perdido |
-| BR5.7 | Solo la salud `ok` levanta el bloqueo |
+| BR5.7 | Solo una prueba real de servicio levanta el bloqueo |
 | BR6.1 | Acceso deja de ser simulado con servicio disponible |
 | BR6.2 | Perfil propio y ajeno leen de la API con permisos distintos |
 | BR6.3 | El detalle de obra pide por tipo e identificador opaco |
-| BR6.4 | Actividad usa el mismo cursor y estados que el feed |
+| BR6.4 | La actividad pública se proyecta desde el servicio y se agrupa por día |
 | BR6.5 | Cambiar de cuenta reinicia el contenido |
+| BR6.6 | El recuento de opiniones de una obra solo se pinta cuando tiene fuente |
 
 ## Barrido de condiciones de borde
 
 | Condición | Qué hace el adaptador | Regla |
 |---|---|---|
 | Doble toque en guardar o comentar | Reutiliza la clave y bloquea el botón; no duplica | BR4.2, BR4.3 |
-| Sesión expirada a mitad de un envío | Conserva el texto, bloquea la acción y la reanuda tras reautenticar | BR1.5, BR4.4 |
+| Sesión expirada a mitad de un envío | El borrador queda en su dueño, la app muestra Acceso y, tras reautenticar, se restaura para confirmar | BR1.5, BR4.4, BR4.8 |
 | Servicio caído al abrir una pantalla | Respaldo de solo lectura con aviso y «Reintentar» | BR5.1, BR5.4 |
-| Servicio caído con base arriba y base caída | Solo `ok` habilita escritura; `degraded` mantiene el bloqueo | BR5.7 |
-| Servicio que vuelve tras un corte | La primera lectura con éxito sustituye el respaldo | BR5.5 |
+| Base caída (salud `503`) | Se mantiene el bloqueo de escritura; el 503 es la única señal, no hay `degraded` | BR5.7 |
+| Servicio que vuelve tras un corte | La primera lectura con éxito vuelve a `online`, sustituye el respaldo y habilita escritura | BR5.5, BR5.7 |
 | Escritura confirmada justo antes del corte | Sigue visible y no se reenvía | BR5.6 |
 | Cursor rechazado en «Cargar más» | Aviso y lista conservada | BR3.5 |
 | Página vacía | Estado vacío con su texto, sin «Reintentar» | BR3.3 |
 | Error frente a vacío | «Reintentar» solo en el error | BR2.6 |
 | Opinión duplicada para la misma obra | `409` explicado y oferta de editar | BR4.6 |
 | Valoración con paso de 0,5 | Se conserva sin redondear | BR3.7 |
-| Reseña cerca de 2000 caracteres o comentario cerca de 500 | Validación previa con el tope compartido | BR4.7 |
+| Reseña cerca de 2000 caracteres o comentario cerca de 1000 | Validación previa con el tope del contrato | BR4.7 |
 | Tipo de obra no reconocido | Se envía tal cual y el servicio decide; un rechazo se pinta en el campo | BR6.3, BR2.3 |
 | Cambio de cuenta | El modelo de lectura se vacía y se repite con la identidad nueva | BR6.5 |
 | Fallo de escritura en el almacenamiento seguro | Se registra y la sesión se publica igualmente al salir | BR1.6 |

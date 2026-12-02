@@ -48,8 +48,10 @@ rules:
     logic: >
       IF la respuesta es 200 THEN se guarda el par, se publica la sesión con
       `authorId` igual al identificador de la cuenta y `remembered` verdadero, y se
-      descarta cualquier dato de la cuenta de demostración. Un 401 conserva los
-      campos escritos y muestra el error bajo el campo de contraseña.
+      descarta cualquier dato de la cuenta de demostración. La contraseña se envía
+      tal cual se escribió, sin recortar espacios, y no se compara en la app. Un
+      401 conserva los campos escritos y muestra el error bajo el campo de
+      contraseña.
     violation_behaviour: un 503 o un fallo de red no crean sesión y muestran el aviso de servicio con «Reintentar»
     source: FR1.1, FR1.2
 
@@ -67,16 +69,19 @@ rules:
     source: FR1.3, AC7.1.2
 
   - id: BR1.5
-    statement: Una renovación imposible cierra la sesión y conserva la acción pendiente.
+    statement: Una renovación imposible cierra la sesión, pero no pierde lo escrito.
     category: policy
-    applies_to: adaptador de sesión
+    applies_to: adaptador de sesión y borradores
     trigger: refresh rotado, revocado, caducado o rechazado
     logic: >
       IF la renovación devuelve 401 THEN se borran los tokens, se publica
-      `signedOut` y la app vuelve a Acceso. La acción que se estaba intentando
-      (texto del editor, comentario, me gusta) se conserva en memoria para
-      reanudarla tras reautenticar.
-    violation_behaviour: no se deja la app en un estado «a medias» con tokens que ya no sirven
+      `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el
+      borrador de la acción en curso (texto, valoración, obra y clave de
+      idempotencia) se entrega al dueño de borradores de la app, que vive por
+      encima de la cáscara y sobrevive a la vuelta a Acceso. Tras reautenticar, la
+      app vuelve a la pantalla de origen con el borrador restaurado y la persona
+      confirma el envío; no se reenvía sola.
+    violation_behaviour: sin borrador no se cierra el editor: se mantiene la pantalla y se pide reautenticar en el sitio
     source: FR1.3, FR1.4, AC7.1.2
 
   - id: BR1.6
@@ -259,6 +264,13 @@ rules:
       `work.externalId` a `workId`, `work.title` a `workTitle` y `work.artist` a
       `workArtist`; `author.id` pasa a `authorId`; `likedByMe`, `isOwn` y
       `followedByMe` se copian de la respuesta sin recalcularlos en la app.
+      IF llega una cuenta THEN `userId` pasa a `id`, `handle`, `displayName`,
+      `bio`, `avatarUrl`, `followerCount`, `followingCount` y `followedByMe`
+      conservan su nombre, y `isOwn` se deriva de comparar `userId` con la cuenta
+      publicada por la sesión. IF llega un comentario THEN `commentId` pasa a
+      `id`, `author.id` a `authorId`, `author.handle` a `authorHandle` y `text`,
+      `createdAt` y `updatedAt` se conservan. IF llega la actividad THEN cada
+      acción plana se traduce según BR6.4 antes de agruparla por día.
     violation_behaviour: una respuesta sin los campos requeridos se trata como respuesta ilegible (BR2.2)
     source: C4, C2
 
@@ -290,17 +302,22 @@ rules:
     source: FR1, FR3, FR5, FR6, AC7.1.2
 
   - id: BR4.2
-    statement: Un envío lleva una clave de idempotencia estable mientras el contenido no cambie.
+    statement: Un comentario lleva una clave de idempotencia estable mientras el texto no cambie.
     category: constraint
-    applies_to: comentarios y publicaciones
-    trigger: primer intento de envío
+    applies_to: comentarios; las opiniones se protegen por unicidad de autor y obra
+    trigger: primer intento de envío de un comentario
     logic: >
-      IF se envía THEN se genera una clave y se conserva para los reintentos
-      mientras el texto no cambie; un doble toque reutiliza la misma clave y no
-      crea un segundo elemento. Cambiar el texto invalida la clave y produce una
-      nueva.
+      IF se envía un comentario THEN la clave viaja en el cuerpo como
+      `idempotencyKey` (campo opcional de `commentInputSchema`, 1 a 128
+      caracteres) y se conserva para los reintentos mientras el texto no cambie;
+      un doble toque reutiliza la misma clave y el servicio devuelve el mismo
+      comentario en vez de crear otro. Cambiar el texto invalida la clave y
+      produce una nueva. La clave y el texto viven en el borrador de la acción,
+      que pertenece al dueño de borradores y no al editor, para que sobrevivan a
+      la caducidad de sesión (BR1.5). Una opinión no lleva clave: su protección
+      es la unicidad de autor y obra del contrato, que responde `409` (BR4.6).
     violation_behaviour: el botón se bloquea mientras el envío está en curso (BR4.3)
-    source: FR5.2, AC7.1.2
+    source: FR5.2, AC7.1.2, C4
 
   - id: BR4.3
     statement: Un envío en curso bloquea esa acción, no la pantalla entera.
@@ -357,12 +374,29 @@ rules:
     applies_to: editor de opinión, comentarios y perfil
     trigger: intento de envío
     logic: >
-      IF la valoración no está entre 1 y 5 en pasos de 0,5, o la reseña o el
-      comentario están vacíos o exceden su tope (2000 y 500 caracteres), THEN no se
-      envía y el mensaje se pinta bajo el campo. Los topes se leen de los valores
-      compartidos, no se escriben a mano.
+      IF la valoración queda fuera de 0,5 a 5 o no cae en un paso de 0,5, o la
+      reseña o el comentario están vacíos o exceden su tope (2000 y 1000
+      caracteres visibles), THEN no se envía y el mensaje se pinta bajo el campo.
+      Los topes y el rango se leen de `packages/contracts` (`ratingSchema`,
+      `opinionInputSchema`, `commentInputSchema`), no de las constantes del
+      almacén local, que son las del catálogo de ejemplo y no rigen contra la API.
     violation_behaviour: el botón de guardar queda deshabilitado con explicación
-    source: FR3.2, FR5.2, NFR1
+    source: FR3.2, FR5.2, NFR1, C4
+
+  - id: BR4.8
+    statement: El dueño de borradores conserva lo escrito mientras la pantalla no exista.
+    category: constraint
+    applies_to: editor de opinión, comentarios y edición de perfil
+    trigger: desmontaje del editor por caducidad de sesión o navegación
+    logic: >
+      IF un editor con contenido se desmonta sin envío confirmado THEN su borrador
+      (texto, valoración, obra y clave de idempotencia) queda en el dueño de
+      borradores, que vive en el punto de composición por encima de la cáscara.
+      Se descarta al confirmar el envío, al cambiar de cuenta o cuando la persona
+      lo borra; nunca se guarda en el almacenamiento seguro ni se envía a la API
+      hasta que la persona confirma.
+    violation_behaviour: sin borrador no se desmonta el editor (BR1.5)
+    source: FR7.1, AC7.1.2
 
   # --- Degradación y recuperación (grupo 5) ---
   - id: BR5.1
@@ -371,9 +405,11 @@ rules:
     applies_to: lecturas de la app
     trigger: BR2.2 durante una lectura
     logic: >
-      IF una lectura no obtiene respuesta THEN el adaptador publica `offline` y
-      sirve el contenido de ejemplo del almacén local, marcado como respaldo, con
-      el aviso persistente de `OfflineBanner` y «Reintentar».
+      IF una lectura no obtiene respuesta y hay sesión recordada THEN el adaptador
+      publica `offline` y sirve el contenido de ejemplo del almacén local, marcado
+      como respaldo, con el aviso persistente de `OfflineBanner` y «Reintentar».
+      IF no hay sesión ninguna THEN no hay lectura posible: la app muestra Acceso
+      y el propio Acceso explica que el servicio no responde.
     violation_behaviour: nunca se presenta el respaldo como dato fresco
     source: FR7.2, AC7.2.2
 
@@ -407,8 +443,8 @@ rules:
     trigger: pulsación de «Reintentar»
     logic: >
       IF se pulsa THEN el aviso pasa a «comprobando» y se consulta `GET /health`;
-      un `ok` retira el aviso y relanza la lectura; `degraded` o un fallo mantienen
-      el aviso y lo explican sin tecnicismos.
+      un `200 ok` retira el aviso y relanza la lectura; un `503` o un fallo
+      mantienen el aviso y lo explican sin tecnicismos.
     violation_behaviour: el aviso no desaparece por optimismo
     source: FR7.2, FR9.1, AC7.2.3
 
@@ -420,7 +456,9 @@ rules:
     logic: >
       IF la lectura responde THEN su resultado sustituye al respaldo en el estado
       publicado y todas las pantallas suscritas lo reciben a la vez, sin reiniciar
-      la app ni volver a navegar.
+      la app ni volver a navegar; la disponibilidad vuelve a `online` y las
+      escrituras se habilitan, porque una lectura que responde prueba que el
+      servicio y su base están arriba.
     violation_behaviour: el respaldo no queda como una segunda fuente permanente
     source: FR7.2, AC7.2.3
 
@@ -437,14 +475,18 @@ rules:
     source: AC7.2.3, FR5.2
 
   - id: BR5.7
-    statement: Solo la salud completa levanta el bloqueo de escrituras.
+    statement: Solo una prueba real de servicio levanta el bloqueo de escrituras.
     category: policy
     applies_to: disponibilidad
-    trigger: respuesta de `GET /health`
+    trigger: respuesta de `GET /health` o lectura con éxito
     logic: >
-      IF la salud responde `ok` con base de datos arriba THEN el servicio se
-      considera disponible. IF responde `degraded` o falla THEN se mantiene el modo
-      respaldo, porque escribir contra una base caída solo produciría errores.
+      IF la salud responde 200 con `status: "ok"` y `database: "up"`, o una
+      lectura responde, THEN el servicio se considera disponible y la escritura se
+      habilita. IF la salud responde 503 (base caída o sonda agotada) o no
+      responde, y no hay ninguna lectura que haya respondido después, THEN se
+      mantiene el modo respaldo y la escritura sigue bloqueada, porque escribir
+      contra una base caída solo produciría errores. El contrato no publica un
+      estado `degraded`: el 503 es la única señal de base caída.
     violation_behaviour: no se habilita la escritura con la base caída
     source: FR9.1, AC7.2.1
 
@@ -481,33 +523,62 @@ rules:
     logic: >
       IF se abre una obra THEN se piden sus opiniones por `type` y `externalId`,
       enviados tal cual; la cabecera usa el título y el artista que trae la
-      opinión. La media y el recuento salen de las opiniones recibidas.
+      opinión. La media y el recuento se calculan sobre las páginas cargadas:
+      mientras quede cursor, la cabecera dice «Media de las opiniones cargadas» y
+      no presenta el número como total de la obra; al agotar el cursor pasa a
+      «Media de las N opiniones».
     violation_behaviour: si no hay opiniones se pinta el vacío, no un error
     source: FR3.4, FR4.1, AC3.3.2
 
   - id: BR6.4
-    statement: La actividad pública usa el mismo cursor y los mismos estados que el feed.
-    category: constraint
+    statement: La actividad pública se proyecta desde el servicio y se agrupa por día en la app.
+    category: calculation
     applies_to: pantalla de Actividad
     trigger: apertura de Actividad
     logic: >
-      IF se abre THEN se lee `GET /users/:handle/activity` y se proyectan los
-      mismos tipos de acción que el servicio deriva (`opinion_created`,
-      `opinion_edited`, `liked`, `commented`, `followed`), con el mismo orden y
-      «Cargar más».
-    violation_behaviour: no se inventan acciones retiradas (un me gusta quitado no aparece)
+      IF se abre THEN se lee `GET /users/:handle/activity` y se traduce cada
+      `ActivityView` plana a un evento de la app, con este mapeo de `kind` y
+      `subject`: `opinion_created` → «Publicaste una opinión» (`subject.opinionId`,
+      `subject.work.title`), `opinion_edited` → «Editaste una opinión» (mismos
+      campos), `liked` → «Te gustó una opinión» (`subject.opinionId`,
+      `subject.work.title`), `commented` → «Comentaste una opinión»
+      (`subject.opinionId`; `subject.text` como extracto) y `followed` → «Empezaste
+      a seguir a @handle» (`subject.handle`). Para representarlos, U5 amplía el
+      tipo de evento de `packages/activity` y `ActivityEventSummary.kind` de
+      `packages/design-system` a los cinco valores del servicio; `ActivityRow`
+      gana icono y descripción para `opinionEdited` y `followed`, y las pruebas
+      existentes de tres tipos se amplían. El `eventId` se deriva de
+      `kind + createdAt + identificador del sujeto` (`opinionId`, `commentId` o
+      `authorId`), que es estable entre páginas. Los eventos se agrupan por día
+      (hoy, ayer, fecha) en la app, con el mismo orden que llega y «Cargar más».
+    violation_behaviour: un `kind` desconocido no se pinta y no rompe la lista
     source: FR4.2, FR4.4
 
   - id: BR6.5
     statement: Cambiar de cuenta reinicia el contenido.
     category: constraint
-    applies_to: modelo de lectura
+    applies_to: modelo de lectura y borradores
     trigger: entrada o salida de sesión
     logic: >
-      IF la identidad cambia THEN el modelo de lectura se vacía y vuelve a pedir
-      con la cuenta nueva; ninguna vista de la cuenta anterior sigue en pantalla.
-    violation_behaviour: no se mezclan marcas propias (`isOwn`, `likedByMe`, `followedByMe`) entre cuentas
+      IF la identidad cambia THEN el modelo de lectura se vacía, los borradores se
+      descartan y se vuelve a pedir con la cuenta nueva; ninguna vista de la cuenta
+      anterior sigue en pantalla.
+    violation_behaviour: no se mezclan marcas propias (`isOwn`, `likedByMe`, `followedByMe`) ni borradores entre cuentas
     source: FR1, FR8.1
+
+  - id: BR6.6
+    statement: El recuento de opiniones de una obra solo se pinta cuando tiene fuente.
+    category: constraint
+    applies_to: tarjetas de obra y cabecera de detalle
+    trigger: pintar una obra que no se ha abierto
+    logic: >
+      IF la obra ya se cargó por su recurso de detalle THEN el recuento sale de sus
+      páginas cargadas (BR6.3); IF no se ha abierto THEN no se pinta recuento,
+      porque ninguna ruta del contrato devuelve el total de opiniones de una obra y
+      pedirlo por tarjeta multiplicaría las peticiones. El perfil sí muestra sus
+      contadores porque `GET /users/:handle` los trae.
+    violation_behaviour: no se inventa un número ni se hace una petición por tarjeta
+    source: FR4.1, NFR7
 ```
 
 ## Resumen de reglas
@@ -517,9 +588,9 @@ rules:
 | Sesión | BR1.1–BR1.7 | Tokens en almacenamiento seguro, confirmación al arrancar, entrada y salida reales, renovación única, separación de Spotify |
 | Transporte y errores | BR2.1–BR2.7 | Base `/api/v1`, límite de 10 s, clasificación de fallos, mensajes en español, error frente a vacío, registro sin datos personales |
 | Lectura y cursor | BR3.1–BR3.7 | Modelo suscrito, páginas de 20 hasta 50, estado vacío con texto propio, «Cargar más» sin duplicados, mapeo de vistas, valoración con paso de 0,5 |
-| Escrituras | BR4.1–BR4.7 | Sesión obligatoria, idempotencia por clave estable, bloqueo de la acción, texto conservado, reflejo inmediato, duplicado explicado, validación previa |
-| Degradación | BR5.1–BR5.7 | Respaldo de solo lectura, bloqueo de escrituras, «Reintentar» con salud, sustitución por datos frescos, nada confirmado se presenta como perdido |
-| Pantallas | BR6.1–BR6.5 | Acceso real, perfil propio y ajeno, detalle por tipo e identificador opaco, actividad, reinicio al cambiar de cuenta |
+| Escrituras | BR4.1–BR4.8 | Sesión obligatoria, idempotencia por clave estable, bloqueo de la acción, texto conservado, reflejo inmediato, duplicado explicado, validación previa, borrador que sobrevive |
+| Degradación | BR5.1–BR5.7 | Respaldo de solo lectura con sesión recordada, bloqueo de escrituras, «Reintentar» con salud (503 = base caída), sustitución por datos frescos, nada confirmado se presenta como perdido |
+| Pantallas | BR6.1–BR6.6 | Acceso real, perfil propio y ajeno, detalle por tipo e identificador opaco, actividad pública agrupada, reinicio al cambiar de cuenta, recuento solo con fuente |
 
 ## Assumptions & Open Questions
 
