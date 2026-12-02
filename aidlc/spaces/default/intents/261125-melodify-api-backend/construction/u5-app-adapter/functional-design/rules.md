@@ -63,8 +63,11 @@ rules:
     logic: >
       IF llega un 401 y la operación no es ya una renovación THEN se solicita
       `POST /auth/refresh` con el refresh guardado, se sustituye el par por el
-      nuevo y se repite la operación original exactamente una vez. Un 401 de la
-      renovación, o un segundo 401 de la operación repetida, no se reintenta.
+      nuevo y se repite la operación original exactamente una vez. La renovación
+      la ejecuta `AppSession` —la evolución del paquete `packages/app-session`—,
+      que coalesce las solicitudes simultáneas en una sola llamada; `ApiClient` se
+      limita a invocarla. Un 401 de la renovación, o un segundo 401 de la
+      operación repetida, no se reintenta.
     violation_behaviour: se aplica BR1.5
     source: FR1.3, AC7.1.2
 
@@ -260,17 +263,25 @@ rules:
     applies_to: mapeo de respuestas
     trigger: respuesta válida de lectura
     logic: >
-      IF llega una opinión THEN `opinionId` pasa a `id`, `work.type` a `workType`,
-      `work.externalId` a `workId`, `work.title` a `workTitle` y `work.artist` a
-      `workArtist`; `author.id` pasa a `authorId`; `likedByMe`, `isOwn` y
-      `followedByMe` se copian de la respuesta sin recalcularlos en la app.
-      IF llega una cuenta THEN `userId` pasa a `id`, `handle`, `displayName`,
-      `bio`, `avatarUrl`, `followerCount`, `followingCount` y `followedByMe`
-      conservan su nombre, y `isOwn` se deriva de comparar `userId` con la cuenta
-      publicada por la sesión. IF llega un comentario THEN `commentId` pasa a
-      `id`, `author.id` a `authorId`, `author.handle` a `authorHandle` y `text`,
-      `createdAt` y `updatedAt` se conservan. IF llega la actividad THEN cada
-      acción plana se traduce según BR6.4 antes de agruparla por día.
+      IF llega una opinión THEN `opinionId` pasa a `id`, `work.type` a
+      `workType`, `work.externalId` a `workId`, `work.title` a `workTitle`,
+      `work.artist` a `workArtist`, `author.authorId` a `authorId`,
+      `author.displayName` a `authorName` y `author.handle` a `authorHandle`;
+      `likedByMe`, `isOwn` y `followedByMe` se copian sin recalcular y
+      `createdAt` y `updatedAt` se conservan con la valoración.
+      IF llega la cuenta propia (`GET /me`, `UserView`) THEN `id` se conserva,
+      `userId` se descarta por alias y `handle`, `displayName`, `bio`,
+      `avatarUrl` y `createdAt` se conservan; esta vista **no trae contadores**.
+      IF llega un perfil consultado (`GET /users/:handle`, `AuthorDetailView`)
+      THEN `authorId` pasa a `id` y `handle`, `displayName`, `followedByMe`,
+      `opinionCount` y `followingCount` se conservan; no existe contador de
+      seguidores en el contrato.
+      IF llega un comentario THEN `commentId` pasa a `id`, `opinionId` se
+      conserva, `author.authorId` a `authorId`, `author.handle` a
+      `authorHandle`, `author.displayName` a `authorName`, y `text` y
+      `createdAt` se conservan; la vista no trae `updatedAt`.
+      IF llega la actividad THEN cada `ActivityView` plana (`kind`,
+      `createdAt`, `subject`) se traduce según BR6.4 antes de agruparla.
     violation_behaviour: una respuesta sin los campos requeridos se trata como respuesta ilegible (BR2.2)
     source: C4, C2
 
@@ -282,7 +293,15 @@ rules:
     logic: >
       IF una opinión trae una valoración con paso de 0,5 THEN se guarda y se pinta
       sin redondear; la media se calcula sobre las opiniones recibidas y no se
-      contrasta con el catálogo local.
+      contrasta con el catálogo local. Para poder elegir y ver medios pasos, U5
+      evoluciona el sistema de diseño: `RatingValue` pasa de la unión de enteros a
+      los once valores 0, 0,5 … 5; `RatingInput` divide cada estrella en dos zonas
+      táctiles y emite el paso de 0,5 (con `accessibilityValue` numérico y el
+      texto «4,5 de 5»); `RatingStars` deja de redondear con `Math.round` y pinta
+      media estrella superponiendo el glifo lleno recortado al 50 %. No se crea un
+      control nuevo: se amplían los dos compartidos, y sus pruebas existentes se
+      amplían con los medios pasos. El valor de 0,5 se conserva tal cual en el
+      borrador, en el cuerpo del envío (`ratingSchema`) y al leerlo.
     violation_behaviour: no se rechaza una opinión por su valoración al leerla
     source: FR3.2, FR3.4
 
@@ -295,9 +314,13 @@ rules:
     logic: >
       IF la sesión no está confirmada THEN la acción no se envía: se pide
       reautenticar conservando el texto. IF está confirmada THEN se usa la ruta del
-      contrato (`POST /opinions`, `PATCH /opinions/:id`, `POST /opinions/:id/comments`,
-      `PUT|DELETE /opinions/:id/like`, `PUT|DELETE /users/:handle/follow`,
-      `PATCH /users/me`).
+      contrato y el cuerpo exacto que esa ruta acepta: publicar envía
+      `opinionInputSchema` (`work`, `rating`, `text`) a `POST /opinions`; editar
+      envía **solo** `{ rating, text }` a `PATCH /opinions/:id`, porque
+      `editOpinionBodySchema` es un `strictObject` sin `work` y la obra no se
+      reescribe; comentar, me gusta, seguir y editar perfil usan
+      `POST /opinions/:id/comments`, `PUT|DELETE /opinions/:id/like`,
+      `PUT|DELETE /users/:handle/follow` y `PATCH /users/me`.
     violation_behaviour: el control queda deshabilitado con explicación en lugar de fallar al tocarlo
     source: FR1, FR3, FR5, FR6, AC7.1.2
 
@@ -308,8 +331,11 @@ rules:
     trigger: primer intento de envío de un comentario
     logic: >
       IF se envía un comentario THEN la clave viaja en el cuerpo como
-      `idempotencyKey` (campo opcional de `commentInputSchema`, 1 a 128
-      caracteres) y se conserva para los reintentos mientras el texto no cambie;
+      `idempotencyKey`; el contrato la declara como texto opcional no vacío
+      (`z.string().min(1).optional()`) y el servicio la acota a 128 caracteres
+      (`MAX_IDEMPOTENCY_KEY_LENGTH`), así que el adaptador genera claves de 1 a
+      128 caracteres —el mismo tope como restricción propia, no atribuido al
+      esquema— y la conserva para los reintentos mientras el texto no cambie;
       un doble toque reutiliza la misma clave y el servicio devuelve el mismo
       comentario en vez de crear otro. Cambiar el texto invalida la clave y
       produce una nueva. La clave y el texto viven en el borrador de la acción,
@@ -514,9 +540,18 @@ rules:
     applies_to: pantalla de Perfil
     trigger: apertura del perfil
     logic: >
-      IF es el perfil propio THEN se lee `GET /me` y se ofrece editar y borrar
-      cuenta; IF es ajeno THEN se lee `GET /users/:handle` y solo se ofrece seguir.
-      Los contadores vienen del servicio (`opinionCount`, `followingCount`).
+      IF es el perfil propio THEN se leen dos vistas del servicio: `GET /me`
+      (`UserView`) para lo editable —`handle`, `displayName`, `bio`, `avatarUrl`—
+      y `GET /users/:handle` (`AuthorDetailView`) para los contadores
+      `opinionCount` y `followingCount` y para `followedByMe`. IF es ajeno THEN
+      solo se lee `GET /users/:handle` y se ofrece seguir. `GET /me` no publica
+      contadores y el contrato no tiene contador de seguidores, así que el perfil
+      no pinta «N seguidores». El recurso del gateway es `profile-me` para lo
+      editable y `profile:<handle>` para lo público; ambos se refrescan tras
+      `PATCH /users/me`, tras publicar o editar una opinión y tras seguir o dejar
+      de seguir. La lista «Mis opiniones» del Perfil actual se retira: no hay ruta
+      que devuelva opiniones por autor y el alcance no la añade, así que el perfil
+      muestra identidad, contadores, tarjeta de Spotify y acciones.
     violation_behaviour: un perfil ajeno no muestra controles de edición
     source: FR2, FR8
 
@@ -542,19 +577,32 @@ rules:
     trigger: apertura de Actividad
     logic: >
       IF se abre THEN se lee `GET /users/:handle/activity` y se traduce cada
-      `ActivityView` plana a un evento de la app, con este mapeo de `kind` y
-      `subject`: `opinion_created` → «Publicaste una opinión» (`subject.opinionId`,
-      `subject.work.title`), `opinion_edited` → «Editaste una opinión» (mismos
-      campos), `liked` → «Te gustó una opinión» (`subject.opinionId`,
-      `subject.work.title`), `commented` → «Comentaste una opinión»
-      (`subject.opinionId`; `subject.text` como extracto) y `followed` → «Empezaste
-      a seguir a @handle» (`subject.handle`). Para representarlos, U5 amplía el
-      tipo de evento de `packages/activity` y `ActivityEventSummary.kind` de
-      `packages/design-system` a los cinco valores del servicio; `ActivityRow`
-      gana icono y descripción para `opinionEdited` y `followed`, y las pruebas
-      existentes de tres tipos se amplían. El `eventId` se deriva de
-      `kind + createdAt + identificador del sujeto` (`opinionId`, `commentId` o
-      `authorId`), que es estable entre páginas. Los eventos se agrupan por día
+      `ActivityView` plana a un evento de la app con este mapeo, que fija los cinco
+      `kind` de la app y sus textos: `opinion_created` → `opinionCreated`, copia
+      `subject.opinionId` y `subject.work.title` y dice «Publicaste una opinión de
+      {obra}»; `opinion_edited` → `opinionEdited`, mismos campos y «Editaste tu
+      opinión de {obra}»; `liked` → `opinionLiked`, mismos campos y «Te gustó una
+      opinión de {obra}»; `commented` → `opinionCommented`, copia además
+      `subject.text` como extracto y dice «Comentaste una opinión de {obra}»;
+      `followed` → `followed`, copia `subject.handle` y `subject.displayName` y
+      dice «Empezaste a seguir a @{handle}».
+      Los tres `kind` actuales de `packages/activity`
+      (`ownOpinion`, `likeReceived`, `commentReceived`) se **renombran** a
+      `opinionCreated`, `opinionLiked` y `opinionCommented`: sus textos actuales
+      («A alguien le gustó tu opinión») invierten el sentido, porque la actividad
+      pública es lo que hizo la cuenta y no lo que recibió. `opinionEdited` y
+      `followed` son nuevos. `ActivityEventSummary` de `packages/design-system`
+      recibe los mismos cinco valores y `ActivityRow` gana icono y descripción para
+      los dos nuevos; las pruebas de tres tipos se reescriben para los cinco. El
+      evento de la app queda con `opinionId?`, `workTitle?`, `excerpt?`,
+      `subjectHandle?` y `subjectName?`, todos opcionales, porque `followed` no
+      tiene opinión y `ActivityView.subject` es opcional y anulable en el
+      contrato. El `eventId` se deriva de `kind`, `createdAt` y el identificador
+      del sujeto (`subject.commentId`, `subject.opinionId` o `subject.authorId`,
+      por ese orden), que es estable entre páginas. Si el `kind` es desconocido, o
+      el `subject` falta o no trae el campo que ese `kind` necesita, el evento se
+      descarta en silencio: no se pinta una fila vacía ni se rompe la lista. Los
+      eventos se agrupan por día
       (hoy, ayer, fecha) en la app, con el mismo orden que llega y «Cargar más».
     violation_behaviour: un `kind` desconocido no se pinta y no rompe la lista
     source: FR4.2, FR4.4

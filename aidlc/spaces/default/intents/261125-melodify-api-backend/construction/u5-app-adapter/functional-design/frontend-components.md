@@ -6,7 +6,7 @@
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/construction/u5-app-adapter/functional-design/rules.md`: BR1.1–BR6.6.
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/inception/refined-mockups/interaction-spec.md`: props, estados, accesibilidad y ejemplos de uso de cada componente.
 - `aidlc/spaces/default/intents/261125-melodify-api-backend/inception/refined-mockups/design-system-mapping.md`: reutilización, frontera `app/src/data/` y papel de `content-store` como respaldo.
-- `apps/api/src/modules/{auth,me,users,opinions,engagement,feed,feed,works,activity,health}/routes.ts`: rutas y cuerpos realmente publicados.
+- `apps/api/src/modules/{auth,me,users,opinions,engagement,feed,works,activity,health}/routes.ts`: rutas y cuerpos realmente publicados.
 - `packages/contracts/src/{schemas,views}.ts` y `apps/api/src/lib/text.ts`: topes y rangos que la app valida antes de enviar.
 - `app/src/bootstrap/{App.tsx,instances.ts,session.ts,shell-services.ts}`, `app/src/state/*`, `app/src/screens/*` (incluidas `detalle-obra`, `detalle-opinion`, `actividad` y `crear`) y `app/src/comments/createCommentsController.ts`: piezas existentes y sus puertos.
 - `packages/app-session/src/*`, `packages/activity/src/types.ts`, `packages/design-system/src/models.ts` y `packages/content-store/src/store.ts`: contratos actuales que U5 evoluciona o envuelve.
@@ -46,9 +46,9 @@ La app es hoy síncrona sobre `ContentStore`; la API es asíncrona. U5 introduce
 | Pieza | Responsabilidad | Depende de |
 |---|---|---|
 | `HttpClient` | Transporte puro: construir la petición a `/api/v1`, aplicar el límite de 10 s y clasificar la respuesta (`ok`, `validation`, `session`, `client`, `server`, `unreachable`). No conoce tokens ni sesión. | Configuración del servicio, logger |
-| `SessionStore` | Único dueño del par real en `expo-secure-store` (clave propia) y de la instantánea de identidad (`userId`, `handle`, `displayName`, `startedAt`) que permite arrancar sin red. Mantiene el acceso en memoria y **publica el estado de sesión** (`checking`, `signedIn`, `signedOut`, `expired`). No hace HTTP. | Almacenamiento seguro, logger |
-| `ApiClient` | Toda petición autenticada: pide el acceso a `SessionStore`, y ante un `401` ejecuta **el bucle de renovación** —`POST /auth/refresh`, guardar el par nuevo, repetir la petición original una sola vez— con una sola renovación en vuelo aunque varios recursos reciban `401` a la vez. Si el refresh se rechaza, ordena a `SessionStore` borrar y publicar `expired`; si falla por red, devuelve `unreachable` sin tocar la sesión. No se aplica a `login`, `register`, `refresh` ni `logout`. | `HttpClient`, `SessionStore` |
-| `SessionController` | Secuencia de arranque y de entrada: restaurar, verificar con `GET /me`, entrar, salir y borrar cuenta. Decide qué se publica y en qué orden, pero no habla HTTP ni toca el almacenamiento por su cuenta. | `SessionStore`, `ApiClient` |
+| `AppSession` (evoluciona `packages/app-session`) | Único dueño de la sesión: guarda el par real y la instantánea de identidad (`userId`, `handle`, `displayName`, `startedAt`) en `expo-secure-store`, mantiene el acceso en memoria, **publica** `checking`/`signedIn`/`signedOut`/`expired` y ejecuta las llamadas de sesión (`POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`) con `HttpClient`, coalesciendo las renovaciones simultáneas en una sola. No conoce el contenido ni la API de opiniones. | Almacenamiento seguro, `HttpClient`, logger |
+| `ApiClient` | Toda petición autenticada: pide el acceso a `AppSession` y, ante un `401`, invoca la renovación única de `AppSession` y repite la petición original una sola vez. Si la renovación se rechaza, `AppSession` ya ha borrado y publicado `expired`; si falla por red, el resultado es `unreachable` sin tocar la sesión. No se aplica a `login`, `refresh` ni `logout`, que van directos por `AppSession`. | `HttpClient`, `AppSession` |
+| `SessionController` | Secuencia el arranque y la entrada: restaura el recuerdo, confirma con `GET /me` a través de `ApiClient` y decide qué se publica y en qué orden. No habla HTTP ni toca el almacenamiento por su cuenta. | `AppSession`, `ApiClient` |
 | `ContentGateway` | Modelo de lectura suscrito por recurso (`loading`/`ready`/`empty`/`error`/`offline`), paginación por cursor y comandos asíncronos de contenido. | `ApiClient`, `ContentStore` (respaldo), `ServiceAvailability`, `ViewMapper`, `DraftStore` |
 | `ServiceAvailability` | Sostiene `online`/`offline`/`retrying`, recibe el resultado de cada lectura y consulta `GET /health`. | `HttpClient` |
 | `DraftStore` | Dueño de los borradores de acción por encima de la cáscara (BR4.8). | — |
@@ -56,7 +56,17 @@ La app es hoy síncrona sobre `ContentStore`; la API es asíncrona. U5 introduce
 
 **Por qué un `ContentGateway` y no un `ContentStore` remoto:** `ContentStore` responde de forma síncrona y su modelo es el de un almacén en memoria. Un almacén HTTP no puede responder igual sin mentir en el primer render. El gateway conserva la forma que las pantallas ya entienden —suscripción más instantánea— pero la instantánea lleva estado, y los comandos devuelven un resultado con código en vez de un valor inmediato. `ContentStore` no se toca: queda detrás como respaldo de solo lectura (BR5.1).
 
-**Por qué el bucle de renovación vive en `ApiClient`:** es el único punto por el que pasa toda petición autenticada, así que un solo candado de renovación cubre feed, detalle, actividad, perfil y comandos sin repetir lógica. `HttpClient` no sabe de sesión (no hay ciclo), `SessionStore` no sabe de HTTP (no hay ciclo) y `ContentGateway` no decide renovaciones: solo recibe `unreachable` o `session`. La verificación del arranque usa el mismo camino, de modo que un `GET /me` con el acceso caducado se renueva igual que cualquier lectura.
+**Por qué la renovación vive en `AppSession` y el reintento en `ApiClient`:** `ApiClient` es el único punto por el que pasa toda petición autenticada, así que un solo reintento cubre feed, detalle, actividad, perfil y comandos. La renovación en sí pertenece a quien posee el par: `AppSession` la ejecuta con `HttpClient` y coalesce las peticiones concurrentes en una sola, de modo que cinco `401` simultáneos producen un único `POST /auth/refresh`. `HttpClient` no sabe de sesión y `AppSession` no conoce el contenido, así que no hay ciclo posible: `AppSession → HttpClient`; `ApiClient → AppSession, HttpClient`; `SessionController → AppSession, ApiClient`. La verificación del arranque usa el mismo camino, de modo que un `GET /me` con el acceso caducado se renueva igual que cualquier lectura.
+
+**Qué pasa con la sesión que ya existe (`packages/app-session`):** no se crea una segunda máquina. `AppSession` se **evoluciona en el sitio** y sigue siendo la única instancia, construida en `app/src/bootstrap/session.ts` y suscrita por `App.tsx`:
+
+- `SessionRecord` pasa de `{ authorId: "demo", startedAt }` a `{ userId, handle, displayName, accessToken, refreshToken }`; la validación al leer sigue siendo estricta y un registro inválido se descarta.
+- `SessionView` pasa de dos estados (`signedIn`/`signedOut` con `remembered`) a cuatro: `checking`, `signedIn`, `signedOut`, `expired`, con la instantánea de identidad. `AuthGate` consume esa vista.
+- `signIn` deja de comparar `demo`/`demo` en la app: llama a `POST /auth/login` con `HttpClient` y guarda el par (BR6.1). `signOut` llama a `POST /auth/logout` y borra; `refreshOnce()` sustituye el par y publica el resultado.
+- `app/src/bootstrap/session.ts` mantiene la firma de creación pero cambia sus dependencias (almacenamiento seguro, `HttpClient`, logger); `App.tsx` conserva su `subscribeSession`; `ScreenDependencies.session` pasa a tipar la vista de cuatro estados. Ninguna pantalla construye su propia sesión.
+
+Así, entrar o salir mueve una sola máquina y tanto la cáscara como la capa de datos ven el mismo estado.
+
 
 ## Componentes
 
@@ -66,7 +76,7 @@ Puerta de la cáscara. Con sesión confirmada pinta `children`; sin ella, Acceso
 
 | Prop | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
-| `session` | `checking` \| `signedIn` \| `signedOut` \| `expired` | sí | Estado publicado por `SessionStore` |
+| `session` | `checking` \| `signedIn` \| `signedOut` \| `expired` | sí | Estado publicado por `AppSession` |
 | `identity` | `{ userId, handle, displayName }` o nulo | no | Instantánea del registro seguro, para nombrar a la persona al arrancar sin red |
 | `onSignIn` | `(handle, password) => Promise<resultado>` | sí | Entrada real contra `POST /auth/login` |
 | `children` | contenido | sí | La `Shell` completa |
@@ -158,6 +168,7 @@ Pantalla apilada desde Explorar o desde una tarjeta. Es la que sostiene AC3.3.2,
 | `onSubmit` | acción asíncrona | sí | Envía datos válidos y devuelve resultado |
 
 - **Envío:** el botón se deshabilita mientras dura; la pantalla sigue navegable; el texto y la valoración sobreviven a cualquier fallo.
+- **Modo `edit`:** la obra no se reescribe. El editor reutiliza la opinión cargada para mostrar el título y el artista y envía a `PATCH /opinions/:id` **solo** `{ rating, text }`, porque `editOpinionBodySchema` es un `strictObject` sin `work` y mandarlo produciría `422`. En modo `create` sí envía `{ work, rating, text }` a `POST /opinions`.
 - **Duplicado:** un `409` explica que ya hay una opinión de esa obra para esa cuenta y ofrece editarla en lugar de reintentar la creación (BR4.6). La creación no lleva clave de idempotencia: la unicidad de autor y obra es la que protege.
 - **Accesibilidad:** grupo de valoración etiquetado y anunciado como número; el foco va al campo inválido tras un error.
 
@@ -170,14 +181,25 @@ Pantalla apilada desde Explorar o desde una tarjeta. Es la que sostiene AC3.3.2,
 | `cursor` | texto o nulo | no | Cursor siguiente |
 | `onLoadMore` / `onRetry` | acciones | no | Página siguiente / repetición |
 
-- **Mapeo:** los cinco `kind` del servicio se traducen a los cinco del modelo de la app (BR6.4): «Publicaste una opinión», «Editaste una opinión», «Te gustó una opinión», «Comentaste una opinión» y «Empezaste a seguir a @handle».
+- **Mapeo:** la tabla fija los cinco `kind` de la app y sus textos. Los tres actuales de `packages/activity` se renombran porque sus textos invertían el sentido (la actividad pública es lo que hizo la cuenta, no lo que recibió).
+
+| `kind` del servicio | `kind` de la app | Campos que copia | Texto |
+|---|---|---|---|
+| `opinion_created` | `opinionCreated` | `subject.opinionId`, `subject.work.title` | «Publicaste una opinión de {obra}» |
+| `opinion_edited` | `opinionEdited` | `subject.opinionId`, `subject.work.title` | «Editaste tu opinión de {obra}» |
+| `liked` | `opinionLiked` | `subject.opinionId`, `subject.work.title` | «Te gustó una opinión de {obra}» |
+| `commented` | `opinionCommented` | `subject.opinionId`, `subject.work.title`, `subject.text` | «Comentaste una opinión de {obra}» |
+| `followed` | `followed` | `subject.handle`, `subject.displayName` | «Empezaste a seguir a @{handle}» |
+
 - **Agrupación:** la app agrupa por día (hoy, ayer, fecha) conservando el orden recibido; el servicio no agrupa.
-- **Modelo:** U5 amplía `ActivityEventKind` en `packages/activity` y `ActivityEventSummary.kind` en `packages/design-system` a los cinco valores; `ActivityRow` gana icono y descripción para `opinionEdited` y `followed`. Las pruebas existentes de tres tipos se amplían a cinco.
+- **Modelo:** `ActivityEventKind` de `packages/activity` pasa a `opinionCreated \| opinionEdited \| opinionLiked \| opinionCommented \| followed` (se retiran `ownOpinion`, `likeReceived` y `commentReceived`) y `ActivityEventSummary` de `packages/design-system` toma los mismos cinco; `ActivityRow` gana icono y descripción para `opinionEdited` y `followed`. El evento de la app queda con `opinionId?`, `workTitle?`, `excerpt?`, `subjectHandle?` y `subjectName?`, todos opcionales, y un `subjectId` interno solo para derivar `eventId` (`kind:createdAt:commentId|opinionId|authorId`). Las pruebas de tres tipos se reescriben para los cinco.
+- **Sujeto ausente o `kind` desconocido:** el evento se descarta en silencio; no se pinta una fila vacía ni se rompe la lista.
 - **Vacío:** «Todavía no hay actividad pública.»; **error:** aviso con «Reintentar».
 
 ### `ProfileView` (existente, identidad real)
 
-- **Propio:** lee `GET /me` y ofrece editar perfil y borrar cuenta; los contadores salen de la respuesta.
+- **Propio:** dos lecturas del servicio. `GET /me` (`UserView`) trae `handle`, `displayName`, `bio` y `avatarUrl` y sostiene la edición y el borrado; `GET /users/:handle` (`AuthorDetailView`, con el handle propio) trae `opinionCount`, `followingCount` y `followedByMe` y sostiene los contadores. `GET /me` no publica contadores y el contrato no tiene `followerCount`, así que el perfil no pinta «N seguidores». Recursos del gateway: `profile-me` y `profile:<handle>`, ambos refrescados tras `PATCH /users/me`, tras publicar o editar una opinión y tras seguir o dejar de seguir.
+- **Lista de opiniones:** se retira «Mis opiniones» del Perfil. No hay ruta que devuelva las opiniones de un autor y el alcance no la añade; el perfil queda en identidad, contadores, tarjeta de Spotify y acciones.
 - **Ajeno:** lee `GET /users/:handle` y solo ofrece seguir; ningún control de edición.
 - **Vacío:** perfil sin biografía ni avatar es un estado normal, no un error.
 - **Avatar:** referencia de texto; si no hay, se usa la inicial, igual que en la tarjeta.
@@ -192,6 +214,19 @@ Pantalla apilada desde Explorar o desde una tarjeta. Es la que sostiene AC3.3.2,
 
 Confirma el borrado de cuenta contra `DELETE /users/me`. En éxito, cierra la sesión y vuelve a Acceso; en fallo, muestra el mensaje en español y deja cerrar sin borrar. El texto explica el plazo máximo de 30 días antes de confirmar.
 
+## Cambios en el sistema de diseño
+
+U5 no crea componentes visuales nuevos; amplía los compartidos que ya usan las pantallas:
+
+| Pieza | Hoy | En U5 | Por qué |
+|---|---|---|---|
+| `RatingValue` (`packages/design-system/src/models.ts`) | `0 \| 1 \| 2 \| 3 \| 4 \| 5` | los once valores `0, 0.5, 1 … 5` | el contrato admite 0,5–5 en pasos de 0,5 (BR3.7) |
+| `RatingInput` | cinco estrellas, `onChange(star)`, `Math.round` | cada estrella con dos zonas táctiles que emiten 0,5 y 1; `accessibilityValue={{ min: 0, max: 5, now }}` y etiqueta «4,5 de 5» | se puede elegir medio paso y el lector lo anuncia |
+| `RatingStars` | `Math.round(rating)` y glifos llenos/vacíos | sin redondeo: media estrella se pinta recortando el glifo lleno al 50 % sobre el vacío; `showValue` escribe el número con coma decimal | la lectura no miente sobre lo que se guardó |
+| `ActivityEventSummary.kind` | tres valores | cinco (tabla de `ActivityList`) | la actividad del servicio tiene cinco `kind` |
+
+Los cambios son aditivos en el paquete compartido: las pruebas de `RatingInput`, `RatingStars` y `ActivityRow` se amplían en el mismo Bolt, no se sustituyen por pruebas nuevas que ignoren las anteriores.
+
 ## Borradores (`DraftStore`)
 
 `DraftStore` vive en el punto de composición, por encima de `AuthGate`, y por eso sobrevive a la vuelta a Acceso. Guarda, por acción, `{ texto, rating, obra, idempotencyKey }`, con la clave solo cuando la acción la lleva (comentarios), y se descarta al confirmar el envío, al cambiar de cuenta (BR6.5) o cuando la persona lo borra. Nunca se escribe en el almacenamiento seguro ni se envía a la API hasta que la persona confirma (BR4.8). `OpinionEditor` y `CommentThread` leen su borrador al montarse, así que tras reautenticar la persona encuentra lo que escribió y confirma con lo que conservó el borrador.
@@ -200,16 +235,15 @@ Confirma el borrado de cuenta contra `DELETE /users/me`. En éxito, cierra la se
 
 | Campo | Regla | Mensaje |
 |---|---|---|
-| Handle (alta y acceso) | 3–30 caracteres, letras, números y guion bajo | «El handle debe tener entre 3 y 30 caracteres y solo admite letras, números y guion bajo.» |
-| Nombre visible | 1–40 caracteres | «Escribe un nombre visible de hasta 40 caracteres.» |
-| Contraseña (alta) | 8–128 caracteres | «La contraseña debe tener al menos 8 caracteres.» |
+| Handle (acceso) | no vacío; el servicio exige 3–30 letras, números o guion bajo | «Escribe tu handle.» |
 | Contraseña (acceso) | no vacía, sin recortar | «Escribe tu contraseña.» |
+| Nombre visible (editar perfil) | 1–40 caracteres | «Escribe un nombre visible de hasta 40 caracteres.» |
 | Valoración | 0,5–5 en pasos de 0,5 | «Elige una valoración entre 0,5 y 5 estrellas.» |
 | Reseña | 1–2000 caracteres visibles | «La reseña debe tener entre 1 y 2000 caracteres.» |
 | Comentario | 1–1000 caracteres visibles | «El comentario debe tener entre 1 y 1000 caracteres.» |
 | Biografía | 1–300 caracteres visibles | «La biografía debe tener entre 1 y 300 caracteres.» |
 
-La validación se dispara al abandonar el campo y al confirmar, nunca en cada pulsación. Los topes y el rango se toman del contrato (`ratingSchema`, `opinionInputSchema`, `commentInputSchema`, `displayNameSchema`, `passwordSchema`, `MAX_BIO_CHARS`), no de `MAX_OPINION_LENGTH` ni `MAX_COMMENT_LENGTH` de `content-store`: esas constantes son del catálogo de ejemplo (500 y 300) y no rigen contra la API. La app valida lo que rechazaría el contrato, pero el mensaje que se pinta es el del servicio cuando responde `422`.
+U5 no tiene flujo de alta: las pantallas de registro son de U3 y aquí no se duplican, así que la tabla no valida handle nuevo ni contraseña nueva. La validación se dispara al abandonar el campo y al confirmar, nunca en cada pulsación. Los topes y el rango se toman del contrato (`ratingSchema`, `opinionInputSchema`, `commentInputSchema`, `displayNameSchema`, `MAX_BIO_CHARS`), no de `MAX_OPINION_LENGTH` ni `MAX_COMMENT_LENGTH` de `content-store`: esas constantes son del catálogo de ejemplo (500 y 300) y no rigen contra la API. La app valida lo que rechazaría el contrato, pero el mensaje que se pinta es el del servicio cuando responde `422`.
 
 ## Puntos de integración con la API
 
@@ -224,9 +258,10 @@ La validación se dispara al abandonar el campo y al confirmar, nunca en cada pu
 | Una opinión | `GET /opinions/:id` | Detalle de opinión | Recurso `opinion:<id>` |
 | Comentarios | `GET /opinions/:id/comments` | Detalle de opinión | Recurso `comments:<id>` |
 | Actividad | `GET /users/:handle/activity` | Actividad | Recurso `activity:<handle>` |
-| Perfil propio / ajeno | `GET /me`, `GET /users/:handle` | Perfil | Recurso `profile:<id>` |
-| Publicar | `POST /opinions` | Crear | Inserta en `feed` y en `work:<type>:<id>`; sin clave, el `409` protege el duplicado |
-| Editar opinión | `PATCH /opinions/:id` | Editar | Sustituye la opinión en todos los recursos que la contienen |
+| Perfil propio (editable) | `GET /me` → `UserView` | Perfil | Recurso `profile-me`: `handle`, `displayName`, `bio`, `avatarUrl`; sin contadores |
+| Perfil y contadores | `GET /users/:handle` → `AuthorDetailView` | Perfil propio y ajeno | Recurso `profile:<handle>`: `opinionCount`, `followingCount`, `followedByMe` |
+| Publicar | `POST /opinions` con `{ work, rating, text }` | Crear | Inserta en `feed` y en `work:<type>:<id>`; sin clave, el `409` protege el duplicado |
+| Editar opinión | `PATCH /opinions/:id` con `{ rating, text }` | Editar | Sustituye la opinión en todos los recursos que la contienen; la obra no se reenvía |
 | Comentar | `POST /opinions/:id/comments` con `idempotencyKey` en el cuerpo (1–128 caracteres) | CommentThread | Añade a `comments:<id>` y sube el contador |
 | Me gusta | `PUT`/`DELETE /opinions/:id/like` | tarjeta | Actualiza contador y marca en todas las copias |
 | Seguir | `PUT`/`DELETE /users/:handle/follow` | tarjeta o perfil | Actualiza marca y contadores |
@@ -238,7 +273,7 @@ Reglas de la costura:
 
 - Una sola instancia de cada pieza, construida en `app/src/bootstrap/` y entregada a las pantallas como ya hace `ScreenDependencies`; ninguna pantalla construye su propio cliente.
 - El gateway nunca recibe el token de Spotify ni lo reenvía (BR1.7).
-- Los hooks existentes (`useContent`, `usePerfil`, `useDetalleObra`, `useDetalleOpinion`, `useActividad`, `useCardActions`, `useCatalog`, `createCommentsController`) pasan a leer del gateway; las vistas no cambian su forma salvo por el estado `offline` y el bloqueo de escritura.
+- Los hooks existentes (`useContent`, `usePerfil`, `useDetalleObra`, `useDetalleOpinion`, `useActividad`, `useCardActions`, `useCatalog`, `createCommentsController`) pasan a leer del gateway; las vistas no cambian su forma salvo por el estado `offline`, el bloqueo de escritura y la retirada de «Mis opiniones» en Perfil.
 - `useCatalog` deja de pintar recuentos en las tarjetas del catálogo: no hay ruta que devuelva el total de opiniones de una obra y pedirlo por tarjeta multiplicaría las peticiones. `countOpinions` se retira del camino remoto; el único recuento es el del `DetalleObra`, calculado sobre sus páginas cargadas y etiquetado como tal mientras quede cursor (BR6.6). `content-store` conserva `countOpinions` para el respaldo local.
 
 ## Assumptions & Open Questions
