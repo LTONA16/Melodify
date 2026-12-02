@@ -1,6 +1,8 @@
 import type { SessionLogCode } from "@melodify/app-session";
 import type { SpotifyLogCode } from "@melodify/spotify";
 
+import type { DataLogCode } from "../data/types";
+
 /**
  * Los códigos de diagnóstico de la app: los de C3, los tres que estrenó U2
  * —suscripción y lectura de contenido, y el módulo de red— y el que añade U3 para la
@@ -23,7 +25,10 @@ export type AppLogCode =
   | "SEARCH_PORT_UNAVAILABLE"
   // Los seis códigos de Spotify (NFR9.7) llegan por su tipo: así el logger de la
   // app se puede inyectar en C7 sin conversión y sin redeclarar el vocabulario.
-  | SpotifyLogCode;
+  | SpotifyLogCode
+  // Los códigos de la capa de datos de U5 (BR2.7): operación, ruta, código y
+  // duración; nunca cuerpo, token, handle ni texto escrito.
+  | DataLogCode;
 
 export interface AppLogger {
   warn(code: AppLogCode, message: string): void;

@@ -14,6 +14,8 @@
     { "path": "../packages/content-store" },
     { "path": "../packages/catalog" },
     { "path": "../packages/app-shell" },
-    { "path": "../packages/spotify" }
+    { "path": "../packages/contracts" },
+    { "path": "../packages/spotify" },
+    { "path": "../packages/contracts" }
   ]
 }

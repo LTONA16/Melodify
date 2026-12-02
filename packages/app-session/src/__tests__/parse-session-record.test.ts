@@ -1,7 +1,9 @@
 import {
   createSessionRecord,
   parseSessionRecord,
+  parseStoredSession,
   serializeSessionRecord,
+  serializeTokenRecord,
 } from "../session-record";
 
 describe("parseSessionRecord", () => {
@@ -91,5 +93,86 @@ describe("serialización del registro", () => {
     const record = createSessionRecord("2026-11-11T08:00:00.000Z");
 
     expect(parseSessionRecord(serializeSessionRecord(record))).toEqual(record);
+  });
+});
+
+describe("parseStoredSession", () => {
+  const TOKEN_RECORD = {
+    userId: "u1",
+    handle: "merce",
+    displayName: "Merce",
+    accessToken: "access-1",
+    refreshToken: "refresh-1",
+    startedAt: "2026-12-01T09:00:00.000Z",
+  };
+
+  it("reconoce el registro de demostración de una instalación anterior", () => {
+    const raw = JSON.stringify({
+      authorId: "demo",
+      startedAt: "2026-11-11T08:00:00.000Z",
+    });
+
+    expect(parseStoredSession(raw)).toEqual({
+      kind: "legacy",
+      record: { authorId: "demo", startedAt: "2026-11-11T08:00:00.000Z" },
+    });
+  });
+
+  it("reconoce el registro con tokens", () => {
+    expect(parseStoredSession(serializeTokenRecord(TOKEN_RECORD))).toEqual({
+      kind: "tokens",
+      record: TOKEN_RECORD,
+    });
+  });
+
+  it("devuelve null sin valor", () => {
+    expect(parseStoredSession(null)).toBeNull();
+    expect(parseStoredSession("")).toBeNull();
+  });
+
+  it.each([
+    ["[]", "un JSON que no es objeto"],
+    ["null", "el literal null"],
+    ['{"userId":"u1"}', "un registro incompleto"],
+    [JSON.stringify({ ...TOKEN_RECORD, userId: "" }), "un userId vacío"],
+    [JSON.stringify({ ...TOKEN_RECORD, handle: "" }), "un handle vacío"],
+    [
+      JSON.stringify({ ...TOKEN_RECORD, displayName: "" }),
+      "un nombre vacío",
+    ],
+    [
+      JSON.stringify({ ...TOKEN_RECORD, accessToken: "" }),
+      "un access token vacío",
+    ],
+    [
+      JSON.stringify({ ...TOKEN_RECORD, refreshToken: "" }),
+      "un refresh token vacío",
+    ],
+    [
+      JSON.stringify({ ...TOKEN_RECORD, startedAt: "2026-12-01" }),
+      "una fecha sin zona",
+    ],
+    [
+      JSON.stringify({ ...TOKEN_RECORD, handle: "a".repeat(31) }),
+      "un handle demasiado largo",
+    ],
+  ])("devuelve null con %s (%s)", (raw) => {
+    expect(parseStoredSession(raw)).toBeNull();
+  });
+
+  it("descarta los campos extra del registro con tokens", () => {
+    const raw = JSON.stringify({ ...TOKEN_RECORD, password: "demo" });
+
+    const parsed = parseStoredSession(raw);
+
+    expect(parsed).toEqual({ kind: "tokens", record: TOKEN_RECORD });
+    expect(parsed?.record).not.toHaveProperty("password");
+  });
+
+  it("serializa el registro con tokens sin perder ningún campo", () => {
+    expect(parseStoredSession(serializeTokenRecord(TOKEN_RECORD))).toEqual({
+      kind: "tokens",
+      record: TOKEN_RECORD,
+    });
   });
 });

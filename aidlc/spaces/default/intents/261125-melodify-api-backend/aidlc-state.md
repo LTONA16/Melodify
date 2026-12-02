@@ -118,6 +118,12 @@
 
 
 
+- **Active Unit**: u5-app-adapter
+
+- **Unit Stage**: code-generation
+
+- **Unit State**: in-progress
+
 ## Phase Progress
 <!-- Status values: Pending, Active, Verified, Skipped -->
 
@@ -178,7 +184,7 @@
 - **Current Stage**: functional-design
 - **Next Stage**: nfr-requirements
 - **Status**: Running
-- **Last Updated**: 2026-12-02T13:43:37Z
+- **Last Updated**: 2026-12-02T18:16:11Z
 
 - **Construction Autonomy Mode**: autonomous
 

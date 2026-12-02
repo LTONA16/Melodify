@@ -71,7 +71,7 @@
 
 ## Pasos de implementación (cadencia `test-after`)
 
-- [ ] **Step 1: Esqueleto de estructura en `app/src/data/`, tipos por contrato y variables de entorno**
+- [x] **Step 1: Esqueleto de estructura en `app/src/data/`, tipos por contrato y variables de entorno**
   - **Historias / Requisitos**: NFR1.3, NFR8.1, NFR9.1 — BR2.1.
   - **Archivos**: `app/.env.example`, `app/tsconfig.json`, `packages/app-session/tsconfig.json`, `app/src/data/env.ts` (nuevo), `app/src/data/types.ts` (nuevo).
   - **Qué hacer**:
@@ -79,13 +79,13 @@
     - Añadir referencia de compilación `{ "path": "../packages/contracts" }` en `app/tsconfig.json` (y en `packages/app-session/tsconfig.json` solo si importa tipos de contrato), verificando que `app/src/data/types.ts` use **exclusivamente** `import type ... from "@melodify/contracts"` (nunca `zod` ni `@melodify/contracts/schemas` en runtime ni `apps/api/**`).
     - Crear `app/src/data/env.ts` resolviendo `resolveApiBaseUrl(raw)` (acepta `http://`/`https://`, recorta `/` final, añade `/api/v1` sin duplicarlo y devuelve `null` seguro si falta o es inválida sin lanzar error al arrancar Expo Go).
 
-- [ ] **Step 2: Verificación previa del ejecutor Jest y comprobación base del monorepo**
+- [x] **Step 2: Verificación previa del ejecutor Jest y comprobación base del monorepo**
   - **Historias / Requisitos**: NFR8.1 (`runner_ready_before_first_test: true`).
   - **Archivos**: `jest.config.js`, `jest.setup.js`, `app/src/bootstrap/__tests__/logger.test.ts`.
   - **Qué hacer**:
     - Verificar `npm run typecheck`, `npm run lint` y el comando acotado de Jest de `unit-test-instructions.md` (`npx jest app/src/bootstrap/__tests__/logger.test.ts packages/app-session`) sobre la base limpia antes de escribir código nuevo.
 
-- [ ] **Step 3: Transporte HTTP, validadores puros, `ViewMapper`, `DraftStore` y `ServiceAvailability` (`Repository / data access`)**
+- [x] **Step 3: Transporte HTTP, validadores puros, `ViewMapper`, `DraftStore` y `ServiceAvailability` (`Repository / data access`)**
   - **Historias / Requisitos**: US3.3, US7.1, US7.2 — NFR1.1, NFR1.3, NFR3.1, NFR3.3, NFR4.2, NFR5.1, NFR5.2, NFR7.1 — BR2.1–BR2.7, BR3.5–BR3.7, BR4.2–BR4.8, BR5.3–BR5.7, BR6.3, BR6.6.
   - **Archivos**: `app/src/data/http-client.ts` (nuevo), `app/src/data/validators.ts` (nuevo), `app/src/data/view-mapper.ts` (nuevo), `app/src/data/draft-store.ts` (nuevo), `app/src/data/service-availability.ts` (nuevo), `app/src/state/ratings.ts`.
   - **Qué hacer**:
@@ -95,14 +95,14 @@
     - Crear `draft-store.ts` etiquetado con `userId`, `returnRoute` e `idempotencyKey` (`1..128`) para comentarios (reinicializando clave si cambia el texto y descartando borradores si cambia `userId`, BR6.5).
     - Crear `service-availability.ts` distinguiendo frescura (`online`/`offline`/`retrying` ante lecturas `2xx` o `unreachable`) de permiso de escritura (`GET /api/v1/health` consultado **solo** al pulsar «Reintentar» manual, WF-U5-10: `200 ok + database: "up"` habilita escrituras; `503 database_unavailable` mantiene el bloqueo).
 
-- [ ] **Step 4: Pruebas unitarias de transporte, validadores, mapeo, borradores y disponibilidad (`test-after` de Step 3)**
+- [x] **Step 4: Pruebas unitarias de transporte, validadores, mapeo, borradores y disponibilidad (`test-after` de Step 3)**
   - **Historias / Requisitos**: US3.3, US7.1, US7.2 — NFR3.1, NFR3.3, NFR4.2, NFR5.1, NFR5.2, NFR7.1.
   - **Archivos**: `app/src/data/__tests__/http-client.test.ts` (nuevo), `app/src/data/__tests__/validators.test.ts` (nuevo), `app/src/data/__tests__/view-mapper.test.ts` (nuevo), `app/src/data/__tests__/draft-store.test.ts` (nuevo), `app/src/data/__tests__/service-availability.test.ts` (nuevo).
   - **Qué hacer**:
     - Cubrir timeout a `10_000 ms`, `EXPO_PUBLIC_API_URL` faltante/inválida, mapeo de errores `422` (`field`)/`409`/`429`/`503`/`unreachable`, grafemas + UTF-16 + `avatarUrl` + `{}` vacío, `opinionId`/`externalId` opaco/`WorkType`/`0.5`, retención de `DraftStore` por `userId` y `idempotencyKey`, y sonda `GET /health` únicamente bajo «Reintentar».
     - Ejecutar Jest acotado sobre `app/src/data/__tests__/`.
 
-- [ ] **Step 5: Evolución de sesión (`AppSession`), `ApiClient` y `SessionController` (`Business logic` de sesión)**
+- [x] **Step 5: Evolución de sesión (`AppSession`), `ApiClient` y `SessionController` (`Business logic` de sesión)**
   - **Historias / Requisitos**: NFR1.1, NFR1.2, NFR1.4, NFR2.1, NFR4.1, NFR10.1 — BR1.1–BR1.7, BR6.1, BR6.5.
   - **Archivos**: `packages/app-session/src/session-record.ts`, `packages/app-session/src/app-session.ts`, `packages/app-session/src/index.ts`, `app/src/data/api-client.ts` (nuevo), `app/src/data/session-controller.ts` (nuevo).
   - **Qué hacer**:
@@ -110,7 +110,7 @@
     - Crear `api-client.ts` inyectando Bearer token en toda ruta autenticada (incluido `DELETE /users/me`), ejecutando 1x `refreshOnce()` + 1x reintento ante primer `401`, pasando a `expired` ante segundo `401` o refresh `401`, conservando sesión intacta si el refresh recibe `5xx`/`503`/`unreachable` y pasando borradores activos a `DraftStore`.
     - Crear `session-controller.ts` coordinando arranque (`GET /me`: `200 -> signedIn`, `401 -> refresh`, `unreachable -> signedIn` con `offline` sin borrar tokens), entrada real (`POST /auth/login` sin `trim()` a la contraseña), limpieza al cambiar/borrar cuenta y notificación a `ContentGateway`.
 
-- [ ] **Step 6: Pruebas unitarias de `AppSession`, `ApiClient` y `SessionController` (`test-after` de Step 5)**
+- [x] **Step 6: Pruebas unitarias de `AppSession`, `ApiClient` y `SessionController` (`test-after` de Step 5)**
   - **Historias / Requisitos**: NFR1.1, NFR1.2, NFR1.4, NFR2.1, NFR4.1, NFR10.1.
   - **Archivos**: `packages/app-session/src/__tests__/app-session.test.ts`, `packages/app-session/src/__tests__/parse-session-record.test.ts`, `app/src/data/__tests__/api-client.test.ts` (nuevo), `app/src/data/__tests__/session-controller.test.ts` (nuevo).
   - **Qué hacer**:
