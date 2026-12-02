@@ -382,6 +382,14 @@ describe("GET /api/v1/me", () => {
     expect(anonResponse.statusCode).toBe(401);
     expect(anonResponse.json()).toMatchObject({ error: { code: "token_expired" } });
 
+    const anonFeed = await app.inject({
+      method: "GET",
+      url: "/api/v1/feed",
+      headers: { authorization: `Bearer ${anonSession.accessToken}` },
+    });
+    expect(anonFeed.statusCode).toBe(401);
+    expect(anonFeed.json()).toMatchObject({ error: { code: "token_expired" } });
+
     const session = await sessionFor("borrado");
     await prisma.user.delete({ where: { id: session.user.id } });
 

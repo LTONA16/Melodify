@@ -75,5 +75,16 @@ export function registerAuth(app: FastifyInstance, env: Env): void {
       // Token ausente, mal firmado o caducado: para quien lo usa es lo mismo.
       throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);
     }
+
+    // Verifica en base de datos que la cuenta siga activa: tras `DELETE /users/me`
+    // cualquier JWT previo queda revocado de inmediato sin esperar su caducidad.
+    const account = await app.prisma.user.findUnique({
+      where: { id: request.user.sub },
+      select: { deletedAt: true },
+    });
+
+    if (account === null || account.deletedAt !== null) {
+      throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);
+    }
   });
 }

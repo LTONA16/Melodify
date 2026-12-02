@@ -24,8 +24,14 @@ const REDACTED_PATHS = [
   "*.passwordHash",
   "*.refreshToken",
   "*.accessToken",
+  "*.idempotencyKey",
   "req.body.password",
   "req.body.refreshToken",
+  "req.body.text",
+  "req.body.bio",
+  "req.body.avatarUrl",
+  "req.body.displayName",
+  "req.body.idempotencyKey",
 ];
 
 export function loggerOptions(env: Env): LoggerOptions {

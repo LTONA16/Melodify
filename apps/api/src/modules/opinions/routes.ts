@@ -5,10 +5,22 @@ import {
   apiErrorBodySchema,
   opinionInputSchema,
   opinionViewSchema,
+  ratingSchema,
 } from "@melodify/contracts/schemas";
 
 const opinionParamsSchema = z.strictObject({
   id: z.string().min(1, "es obligatorio"),
+});
+
+const EDIT_OPINION_RATE_LIMIT = { max: 30, timeWindow: "1 minute" } as const;
+
+const editOpinionBodySchema = z.strictObject({
+  rating: ratingSchema,
+  text: z
+    .string()
+    .min(1, "debe tener al menos 1 carácter")
+    .max(2000, "no puede tener más de 2000 caracteres")
+    .refine((value) => value.trim().length > 0, "no puede estar en blanco"),
 });
 
 /**
@@ -53,5 +65,28 @@ export const opinionRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => app.opinions.getOpinionView(request.params.id, request.user.sub),
+  );
+
+  app.patch(
+    "/opinions/:id",
+    {
+      preHandler: app.authenticate,
+      config: { rateLimit: EDIT_OPINION_RATE_LIMIT },
+      schema: {
+        tags: ["opiniones"],
+        summary: "Edita la valoración y el texto de una opinión propia",
+        params: opinionParamsSchema,
+        body: editOpinionBodySchema,
+        response: {
+          200: opinionViewSchema,
+          401: apiErrorBodySchema,
+          403: apiErrorBodySchema,
+          404: apiErrorBodySchema,
+          422: apiErrorBodySchema,
+        },
+      },
+    },
+    async (request) =>
+      app.opinions.edit(request.params.id, request.user.sub, request.body),
   );
 };

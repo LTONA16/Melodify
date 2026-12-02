@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { EnvError, parseEnv } from "../src/config/env";
 import { loggerOptions } from "../src/lib/logger";
+import { withDatabaseTimeouts } from "../src/plugins/prisma";
 
 import { testEnv } from "./helpers/test-env";
 
@@ -92,9 +93,45 @@ describe("loggerOptions", () => {
     expect(production.redact.paths).toContain("*.accessToken");
     expect(production.redact.paths).toContain("req.body.password");
     expect(production.redact.paths).toContain("req.body.refreshToken");
+    expect(production.redact.paths).toContain("*.idempotencyKey");
+    expect(production.redact.paths).toContain("req.body.text");
+    expect(production.redact.paths).toContain("req.body.bio");
+    expect(production.redact.paths).toContain("req.body.avatarUrl");
+    expect(production.redact.paths).toContain("req.body.displayName");
+    expect(production.redact.paths).toContain("req.body.idempotencyKey");
     expect(production.redact.censor).toBe("[redactado]");
 
     const explicit = loggerOptions(testEnv({ NODE_ENV: "production", LOG_LEVEL: "warn" }));
     expect(explicit.level).toBe("warn");
+  });
+});
+
+describe("withDatabaseTimeouts", () => {
+  it("añade connect_timeout=5 y statement_timeout=5000 cuando faltan", () => {
+    const enriched = new URL(
+      withDatabaseTimeouts("postgresql://melodify:melodify@localhost:55432/melodify?schema=public"),
+    );
+    expect(enriched.searchParams.get("connect_timeout")).toBe("5");
+    expect(enriched.searchParams.get("options")).toBe("-c statement_timeout=5000");
+  });
+
+  it("conserva parámetros existentes y solo añade statement_timeout si falta", () => {
+    const withExistingConnect = new URL(
+      withDatabaseTimeouts(
+        "postgresql://melodify:melodify@localhost:55432/melodify?connect_timeout=10&options=-c%20search_path%3Dpublic",
+      ),
+    );
+    expect(withExistingConnect.searchParams.get("connect_timeout")).toBe("10");
+    expect(withExistingConnect.searchParams.get("options")).toBe(
+      "-c search_path=public -c statement_timeout=5000",
+    );
+
+    const alreadyConfigured = new URL(
+      withDatabaseTimeouts(
+        "postgresql://melodify:melodify@localhost:55432/melodify?connect_timeout=7&options=-c%20statement_timeout%3D3000",
+      ),
+    );
+    expect(alreadyConfigured.searchParams.get("connect_timeout")).toBe("7");
+    expect(alreadyConfigured.searchParams.get("options")).toBe("-c statement_timeout=3000");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeCursor, encodeCursor } from "../src/lib/cursor";
+import { decodeActivityCursor, decodeCursor, encodeCursor } from "../src/lib/cursor";
 import { ApiError } from "../src/lib/errors";
 
 describe("cursor de paginación (C3)", () => {
@@ -46,6 +46,54 @@ describe("cursor de paginación (C3)", () => {
       let caught: unknown;
       try {
         decodeCursor(badCursor);
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(ApiError);
+      const apiError = caught as ApiError;
+      expect(apiError.statusCode).toBe(422);
+      expect(apiError.code).toBe("validation_failed");
+      expect(apiError.field).toBe("cursor");
+    }
+  });
+});
+
+describe("cursor de actividad (decodeActivityCursor)", () => {
+  it("acepta los cinco prefijos válidos (oc:, oe:, lk:, cm:, fl:) con payload no vacío", () => {
+    const createdAt = new Date("2026-11-26T10:00:00.123Z");
+
+    for (const id of [
+      "oc:op-1",
+      "oe:op-1",
+      "lk:op-1:user-1",
+      "cm:comment-1",
+      "fl:user-1:user-2",
+    ]) {
+      const raw = encodeCursor({ createdAt, id });
+      const decoded = decodeActivityCursor(raw);
+      expect(decoded.createdAt.toISOString()).toBe(createdAt.toISOString());
+      expect(decoded.id).toBe(id);
+    }
+  });
+
+  it("rechaza prefijos desconocidos, payload vacío o cursores corruptos con 422 y field cursor", () => {
+    const createdAt = new Date("2026-11-26T10:00:00.123Z");
+    const invalidCases = [
+      encodeCursor({ createdAt, id: "xx:op-1" }),
+      encodeCursor({ createdAt, id: "opinion-1" }),
+      encodeCursor({ createdAt, id: "oc:" }),
+      encodeCursor({ createdAt, id: "oe:" }),
+      encodeCursor({ createdAt, id: "lk:" }),
+      encodeCursor({ createdAt, id: "cm:" }),
+      encodeCursor({ createdAt, id: "fl:" }),
+      "cursor-corrupto!",
+    ];
+
+    for (const badCursor of invalidCases) {
+      let caught: unknown;
+      try {
+        decodeActivityCursor(badCursor);
       } catch (error) {
         caught = error;
       }

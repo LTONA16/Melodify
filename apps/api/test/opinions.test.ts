@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PrismaClient } from "@prisma/client";
@@ -13,6 +15,26 @@ const prisma = realPrisma();
 const app = buildApp({ env: testEnv(), prisma, logger: false, docs: false });
 
 const PASSWORD = "contrasena-larga";
+
+async function createSeededUser(handle: string, displayName = "Usuario"): Promise<SessionView> {
+  const user = await prisma.user.create({
+    data: { id: randomUUID(), handle, displayName, passwordHash: "seeded-hash" },
+  });
+  return {
+    user: {
+      id: user.id,
+      userId: user.id,
+      handle: user.handle,
+      displayName: user.displayName,
+      bio: user.bio,
+      avatarUrl: user.avatarUrl,
+      createdAt: user.createdAt.toISOString(),
+    },
+    accessToken: app.jwt.sign({ sub: user.id, handle: user.handle }),
+    refreshToken: "unused-in-opinions-tests",
+    expiresIn: 900,
+  };
+}
 
 async function registerUser(handle: string, displayName = "Usuario"): Promise<SessionView> {
   const response = await app.inject({
@@ -116,6 +138,7 @@ describe("POST /api/v1/opinions", () => {
       likedByMe: false,
       isOwn: true,
     });
+    expect(view.createdAt).toBe(view.updatedAt);
     expect(JSON.stringify(view)).not.toContain("passwordHash");
 
     const storedOpinion = await prisma.opinion.findUnique({ where: { id: view.opinionId } });
@@ -520,9 +543,254 @@ describe("GET /api/v1/feed", () => {
 
       expect(queriesForTwo).toBeGreaterThan(0);
       expect(queriesForTen).toBe(queriesForTwo);
-      expect(queriesForTen).toBeLessThanOrEqual(4);
+      // 1 consulta de guardia auth + 3 consultas de findMany (opinions/users/works) + 4 de hidratación = 8 constantes.
+      expect(queriesForTen).toBeLessThanOrEqual(8);
     } finally {
       await countedApp.close();
     }
+  });
+});
+
+describe("servicio de opiniones (edición e hidratación real en U4)", () => {
+  it("edit actualiza nota y texto conservando createdAt/work/author y rechaza a terceros con 403", async () => {
+    const alice = await createSeededUser("svc_edit_a", "Alice");
+    const bob = await createSeededUser("svc_edit_b", "Bob");
+
+    const created = (
+      await publishOpinion(alice.accessToken, {
+        work: { type: "album", externalId: "AlbEdit1", title: "Álbum Original", artist: "Banda" },
+        rating: 3.5,
+        text: "Primera impresión.",
+      })
+    ).json() as OpinionView;
+
+    await expect(
+      app.opinions.edit(created.opinionId, bob.user.id, {
+        rating: 1,
+        text: "Intento de tercero",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403, code: "not_opinion_owner" });
+
+    const edited = await app.opinions.edit(created.opinionId, alice.user.id, {
+      rating: 5,
+      text: "Tras más escuchas es redondo.",
+    });
+
+    expect(edited.opinionId).toBe(created.opinionId);
+    expect(edited.rating).toBe(5);
+    expect(edited.text).toBe("Tras más escuchas es redondo.");
+    expect(edited.createdAt).toBe(created.createdAt);
+    expect(new Date(edited.updatedAt).getTime()).toBeGreaterThan(
+      new Date(created.createdAt).getTime(),
+    );
+    expect(edited.work).toEqual(created.work);
+    expect(edited.author.authorId).toBe(alice.user.id);
+  });
+
+  it("hidrata likeCount, commentCount, likedByMe y author.followedByMe reales tras interacciones", async () => {
+    const alice = await createSeededUser("hyd_a", "Alice");
+    const bob = await createSeededUser("hyd_b", "Bob");
+
+    const created = (await publishOpinion(alice.accessToken)).json() as OpinionView;
+
+    await prisma.follow.create({
+      data: { followerId: bob.user.id, followeeId: alice.user.id },
+    });
+    await prisma.like.createMany({
+      data: [
+        { opinionId: created.opinionId, userId: alice.user.id },
+        { opinionId: created.opinionId, userId: bob.user.id },
+      ],
+    });
+    await prisma.comment.create({
+      data: {
+        id: "00000000-0000-0000-0000-0000000000c1",
+        opinionId: created.opinionId,
+        authorId: bob.user.id,
+        text: "Totalmente de acuerdo.",
+      },
+    });
+
+    const single = await app.opinions.getOpinionView(created.opinionId, bob.user.id);
+    expect(single.likeCount).toBe(2);
+    expect(single.commentCount).toBe(1);
+    expect(single.likedByMe).toBe(true);
+    expect(single.isOwn).toBe(false);
+    expect(single.author.followedByMe).toBe(true);
+
+    const feed = await app.opinions.listFeed(bob.user.id, { limit: 10 });
+    expect(feed.items[0]).toMatchObject({
+      opinionId: created.opinionId,
+      likeCount: 2,
+      commentCount: 1,
+      likedByMe: true,
+      author: { followedByMe: true },
+    });
+  });
+});
+
+describe("PATCH /api/v1/opinions/:id", () => {
+  it("edita rating y text del autor, conserva obra/createdAt e hidrata contadores reales", async () => {
+    const alice = await createSeededUser("http_edit_a", "Alice");
+    const bob = await createSeededUser("http_edit_b", "Bob");
+
+    const created = (
+      await publishOpinion(alice.accessToken, {
+        work: { type: "cancion", externalId: "SongEdit1", title: "Tema", artist: "Artista" },
+        rating: 3,
+        text: "Texto original.",
+      })
+    ).json() as OpinionView;
+
+    await app.inject({
+      method: "PUT",
+      url: `/api/v1/opinions/${created.opinionId}/like`,
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+    });
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/opinions/${created.opinionId}/comments`,
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      payload: { text: "Buen tema" },
+    });
+
+    const editedRes = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/opinions/${created.opinionId}`,
+      headers: { authorization: `Bearer ${alice.accessToken}` },
+      payload: { rating: 4.5, text: "Texto actualizado tras segunda escucha." },
+    });
+
+    expect(editedRes.statusCode).toBe(200);
+    const edited = editedRes.json() as OpinionView;
+    expect(opinionViewSchema.safeParse(edited).success).toBe(true);
+    expect(edited.rating).toBe(4.5);
+    expect(edited.text).toBe("Texto actualizado tras segunda escucha.");
+    expect(edited.createdAt).toBe(created.createdAt);
+    expect(edited.work).toEqual(created.work);
+    expect(edited.likeCount).toBe(1);
+    expect(edited.commentCount).toBe(1);
+    expect(edited.likedByMe).toBe(false);
+    expect(edited.isOwn).toBe(true);
+  });
+
+  it("rechaza work/campos extra con 422 y rechaza a terceros con 403 conservando el texto previo", async () => {
+    const alice = await createSeededUser("http_own_a", "Alice");
+    const bob = await createSeededUser("http_own_b", "Bob");
+
+    const created = (
+      await publishOpinion(alice.accessToken, {
+        rating: 4,
+        text: "Texto intacto.",
+      })
+    ).json() as OpinionView;
+
+    const withWork = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/opinions/${created.opinionId}`,
+      headers: { authorization: `Bearer ${alice.accessToken}` },
+      payload: {
+        work: { type: "cancion", externalId: "Otro", title: "Otro", artist: "Otro" },
+        rating: 5,
+        text: "Nuevo texto",
+      },
+    });
+    expect(withWork.statusCode).toBe(422);
+    expect(withWork.json()).toMatchObject({ error: { code: "validation_failed" } });
+
+    const badText = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/opinions/${created.opinionId}`,
+      headers: { authorization: `Bearer ${alice.accessToken}` },
+      payload: { rating: 5, text: "   " },
+    });
+    expect(badText.statusCode).toBe(422);
+    expect(badText.json()).toMatchObject({
+      error: { code: "validation_failed", field: "text" },
+    });
+
+    const forbidden = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/opinions/${created.opinionId}`,
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      payload: { rating: 1, text: "Intento de Bob" },
+    });
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json()).toMatchObject({ error: { code: "not_opinion_owner" } });
+
+    const stored = await prisma.opinion.findUnique({ where: { id: created.opinionId } });
+    expect(stored?.text).toBe("Texto intacto.");
+    expect(stored?.rating).toBe(40);
+  });
+
+  it("hidrata contadores reales y followedByMe en GET /opinions/:id, /works/... y /feed", async () => {
+    const alice = await createSeededUser("hyd_http_a", "Alice");
+    const bob = await createSeededUser("hyd_http_b", "Bob");
+
+    const created = (
+      await publishOpinion(alice.accessToken, {
+        work: { type: "cancion", externalId: "TrackHyd1", title: "Track", artist: "Artist" },
+      })
+    ).json() as OpinionView;
+
+    await app.inject({
+      method: "PUT",
+      url: "/api/v1/users/hyd_http_a/follow",
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+    });
+    await app.inject({
+      method: "PUT",
+      url: `/api/v1/opinions/${created.opinionId}/like`,
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+    });
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/opinions/${created.opinionId}/comments`,
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      payload: { text: "Comentario HTTP" },
+    });
+
+    const single = (
+      await app.inject({
+        method: "GET",
+        url: `/api/v1/opinions/${created.opinionId}`,
+        headers: { authorization: `Bearer ${bob.accessToken}` },
+      })
+    ).json() as OpinionView;
+    expect(single).toMatchObject({
+      likeCount: 1,
+      commentCount: 1,
+      likedByMe: true,
+      isOwn: false,
+      author: { followedByMe: true },
+    });
+
+    const byWork = (
+      await app.inject({
+        method: "GET",
+        url: "/api/v1/works/cancion/TrackHyd1/opinions",
+        headers: { authorization: `Bearer ${bob.accessToken}` },
+      })
+    ).json() as CursorPage<OpinionView>;
+    expect(byWork.items[0]).toMatchObject({
+      likeCount: 1,
+      commentCount: 1,
+      likedByMe: true,
+      author: { followedByMe: true },
+    });
+
+    const feed = (
+      await app.inject({
+        method: "GET",
+        url: "/api/v1/feed",
+        headers: { authorization: `Bearer ${bob.accessToken}` },
+      })
+    ).json() as CursorPage<OpinionView>;
+    expect(feed.items[0]).toMatchObject({
+      likeCount: 1,
+      commentCount: 1,
+      likedByMe: true,
+      author: { followedByMe: true },
+    });
   });
 });

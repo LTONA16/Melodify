@@ -4,9 +4,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   AuthorDetailView,
+  AuthorView,
+  CommentView,
+  CursorPage,
   FollowingList,
+  OpinionView,
   ToggleFollowResult,
+  UserView,
 } from "@melodify/contracts";
+import { authorViewSchema, cursorPageSchema, userViewSchema } from "@melodify/contracts/schemas";
 
 import { buildApp } from "../src/app";
 import { hashPassword } from "../src/lib/passwords";
@@ -340,5 +346,298 @@ describe("GET /api/v1/users/:handle/following", () => {
 
     expect(response.statusCode).toBe(404);
     expect(response.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+});
+
+describe("cuentas eliminadas (deletedAt) en perfiles y contadores", () => {
+  it("devuelve 404 en lectura/seguimiento y excluye cuentas eliminadas de contadores", async () => {
+    const lucia = await createUser("lucia_del");
+    const ana = await createUser("ana_del");
+    await createUser("bruno_del");
+
+    await follow("ana_del", lucia);
+    await follow("bruno_del", lucia);
+    await follow("lucia_del", ana);
+
+    await prisma.user.update({
+      where: { id: ana.userId },
+      data: { deletedAt: new Date() },
+    });
+
+    expect((await getProfile("ana_del", lucia)).statusCode).toBe(404);
+    expect((await follow("ana_del", lucia)).statusCode).toBe(404);
+    expect((await unfollow("ana_del", lucia)).statusCode).toBe(404);
+    expect((await getFollowing("ana_del", lucia)).statusCode).toBe(404);
+
+    const luciaProfile = (await getProfile("lucia_del", lucia)).json() as AuthorDetailView;
+    expect(luciaProfile.followingCount).toBe(1);
+
+    const luciaFollowing = (await getFollowing("lucia_del", lucia)).json() as FollowingList;
+    expect(luciaFollowing.followingCount).toBe(1);
+    expect(luciaFollowing.following.map((a) => a.handle)).toEqual(["bruno_del"]);
+  });
+});
+
+describe("PATCH /api/v1/users/me", () => {
+  it("actualiza parcialmente displayName, bio (hasta 300 grafemas con emoji) y avatarUrl sin tocar handle", async () => {
+    const lucia = await createUser("lucia_me", "Lucía");
+    const longEmojiBio = `${"a".repeat(299)}👨‍👩‍👧‍👦`;
+
+    const first = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/users/me",
+      headers: headers(lucia),
+      payload: {
+        displayName: "  Lucía Nueva  ",
+        bio: longEmojiBio,
+        avatarUrl: "https://cdn.melodify.local/avatar.png",
+      },
+    });
+
+    expect(first.statusCode).toBe(200);
+    const updated = first.json() as UserView;
+    expect(userViewSchema.safeParse(updated).success).toBe(true);
+    expect(updated.handle).toBe("lucia_me");
+    expect(updated.displayName).toBe("Lucía Nueva");
+    expect(updated.bio).toBe(longEmojiBio);
+    expect(updated.avatarUrl).toBe("https://cdn.melodify.local/avatar.png");
+
+    const cleared = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/users/me",
+      headers: headers(lucia),
+      payload: { bio: null, avatarUrl: null },
+    });
+
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toMatchObject({
+      handle: "lucia_me",
+      displayName: "Lucía Nueva",
+      bio: null,
+      avatarUrl: null,
+    });
+  });
+
+  it("rechaza cuerpo vacío, campos desconocidos, bio inválida o avatarUrl hostil con 422", async () => {
+    const lucia = await createUser("lucia_val", "Lucía Original");
+
+    const invalidCases: { payload: Record<string, unknown>; expectedField?: string }[] = [
+      { payload: {}, expectedField: "cuerpo" },
+      { payload: { handle: "hacked" } },
+      { payload: { displayName: "   " }, expectedField: "displayName" },
+      { payload: { bio: "   " }, expectedField: "bio" },
+      { payload: { bio: "a".repeat(301) }, expectedField: "bio" },
+      { payload: { avatarUrl: "javascript:alert(1)" }, expectedField: "avatarUrl" },
+      { payload: { avatarUrl: "ftp://cdn.melodify.local/a.png" }, expectedField: "avatarUrl" },
+      { payload: { avatarUrl: `https://a.test/${"x".repeat(512)}` }, expectedField: "avatarUrl" },
+    ];
+
+    for (const testCase of invalidCases) {
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/v1/users/me",
+        headers: headers(lucia),
+        payload: testCase.payload,
+      });
+
+      expect(response.statusCode).toBe(422);
+      expect(response.json()).toMatchObject({
+        error: {
+          code: "validation_failed",
+          ...(testCase.expectedField !== undefined ? { field: testCase.expectedField } : {}),
+        },
+      });
+    }
+
+    const stored = await prisma.user.findUnique({ where: { id: lucia.userId } });
+    expect(stored?.displayName).toBe("Lucía Original");
+  });
+});
+
+describe("DELETE /api/v1/users/me", () => {
+  it("anonimiza la cuenta, limpia sesiones/consentimiento/follows y revoca el JWT al instante", async () => {
+    const lucia = await createUser("lucia_erase", "Lucía");
+    const ana = await createUser("ana_keep", "Ana");
+
+    await prisma.consentRecord.create({
+      data: {
+        id: randomUUID(),
+        userId: lucia.userId,
+        noticeVersion: "2026-11-v1",
+        acceptedAt: new Date(),
+      },
+    });
+    await prisma.refreshToken.create({
+      data: {
+        id: randomUUID(),
+        userId: lucia.userId,
+        tokenHash: "h".repeat(64),
+        familyId: randomUUID(),
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    await follow("ana_keep", lucia);
+    await follow("lucia_erase", ana);
+
+    const workId = "cancion:EraseTrack1";
+    await prisma.work.create({
+      data: {
+        workId,
+        type: "cancion",
+        externalId: "EraseTrack1",
+        title: "Canción",
+        artist: "Artista",
+      },
+    });
+    const opinion = await prisma.opinion.create({
+      data: {
+        id: randomUUID(),
+        authorId: lucia.userId,
+        workId,
+        rating: 40,
+        text: "Opinión previa al borrado.",
+      },
+    });
+    await prisma.comment.create({
+      data: {
+        id: randomUUID(),
+        opinionId: opinion.id,
+        authorId: lucia.userId,
+        text: "Comentario previo.",
+      },
+    });
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/users/me",
+      headers: headers(lucia),
+    });
+    expect(deleted.statusCode).toBe(204);
+    expect(deleted.body).toBe("");
+
+    expect(await prisma.refreshToken.count({ where: { userId: lucia.userId } })).toBe(0);
+    expect(await prisma.consentRecord.count({ where: { userId: lucia.userId } })).toBe(0);
+    expect(
+      await prisma.follow.count({
+        where: { OR: [{ followerId: lucia.userId }, { followeeId: lucia.userId }] },
+      }),
+    ).toBe(0);
+
+    const anonymized = await prisma.user.findUnique({ where: { id: lucia.userId } });
+    expect(anonymized?.deletedAt).not.toBeNull();
+    expect(anonymized?.handle).toMatch(/^del_[a-f0-9]{24}$/);
+    expect(anonymized?.displayName).toBe("Cuenta eliminada");
+    expect(anonymized?.bio).toBeNull();
+    expect(anonymized?.avatarUrl).toBeNull();
+
+    const meAfter = await app.inject({
+      method: "GET",
+      url: "/api/v1/me",
+      headers: headers(lucia),
+    });
+    expect(meAfter.statusCode).toBe(401);
+    expect(meAfter.json()).toMatchObject({ error: { code: "token_expired" } });
+
+    expect((await getProfile("lucia_erase", ana)).statusCode).toBe(404);
+
+    const opRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/opinions/${opinion.id}`,
+      headers: headers(ana),
+    });
+    expect(opRes.statusCode).toBe(200);
+    expect((opRes.json() as OpinionView).author).toEqual({
+      authorId: lucia.userId,
+      displayName: "Cuenta eliminada",
+      handle: "cuenta_eliminada",
+      followedByMe: false,
+    });
+
+    const commentsRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/opinions/${opinion.id}/comments`,
+      headers: headers(ana),
+    });
+    expect(commentsRes.statusCode).toBe(200);
+    const commentsPage = commentsRes.json() as CursorPage<CommentView>;
+    expect(commentsPage.items[0]?.author).toEqual({
+      authorId: lucia.userId,
+      displayName: "Cuenta eliminada",
+      handle: "cuenta_eliminada",
+      followedByMe: false,
+    });
+  });
+
+  it("resuelve dos DELETE /users/me concurrentes sin error 500 (204 y 401)", async () => {
+    const lucia = await createUser("lucia_race");
+
+    const [r1, r2] = await Promise.all([
+      app.inject({ method: "DELETE", url: "/api/v1/users/me", headers: headers(lucia) }),
+      app.inject({ method: "DELETE", url: "/api/v1/users/me", headers: headers(lucia) }),
+    ]);
+
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([204, 401]);
+  });
+});
+
+describe("GET /api/v1/users/:handle/followers", () => {
+  it("pagina seguidores por cursor con empates en el mismo milisegundo y lista vacía", async () => {
+    const target = await createUser("star");
+    const f1 = await createUser("follower_1", "Seguidor 1");
+    const f2 = await createUser("follower_2", "Seguidor 2");
+    const viewer = await createUser("viewer");
+
+    const emptyRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/users/star/followers",
+      headers: headers(viewer),
+    });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(emptyRes.json()).toEqual({ items: [], nextCursor: null });
+
+    const tiedTime = new Date("2026-11-26T10:00:00.000Z");
+    await prisma.follow.createMany({
+      data: [
+        { followerId: f1.userId, followeeId: target.userId, createdAt: tiedTime },
+        { followerId: f2.userId, followeeId: target.userId, createdAt: tiedTime },
+      ],
+    });
+    await follow("follower_1", viewer);
+
+    const page1Res = await app.inject({
+      method: "GET",
+      url: "/api/v1/users/star/followers?limit=1",
+      headers: headers(viewer),
+    });
+    expect(page1Res.statusCode).toBe(200);
+    const page1 = page1Res.json() as CursorPage<AuthorView>;
+    expect(cursorPageSchema(authorViewSchema).safeParse(page1).success).toBe(true);
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).not.toBeNull();
+
+    const page2Res = await app.inject({
+      method: "GET",
+      url: `/api/v1/users/star/followers?limit=1&cursor=${encodeURIComponent(page1.nextCursor ?? "")}`,
+      headers: headers(viewer),
+    });
+    expect(page2Res.statusCode).toBe(200);
+    const page2 = page2Res.json() as CursorPage<AuthorView>;
+    expect(page2.items).toHaveLength(1);
+    expect(page2.nextCursor).toBeNull();
+
+    const combined = [...page1.items, ...page2.items];
+    expect(new Set(combined.map((a) => a.handle))).toEqual(new Set(["follower_1", "follower_2"]));
+    expect(combined.find((a) => a.handle === "follower_1")?.followedByMe).toBe(true);
+    expect(combined.find((a) => a.handle === "follower_2")?.followedByMe).toBe(false);
+
+    const badCursor = await app.inject({
+      method: "GET",
+      url: "/api/v1/users/star/followers?cursor=corrupto",
+      headers: headers(viewer),
+    });
+    expect(badCursor.statusCode).toBe(422);
+    expect(badCursor.json()).toMatchObject({
+      error: { code: "validation_failed", field: "cursor" },
+    });
   });
 });

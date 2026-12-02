@@ -3,8 +3,11 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import {
   apiErrorBodySchema,
   authorDetailViewSchema,
+  authorViewSchema,
+  cursorPageSchema,
   followingListSchema,
   handleParamsSchema,
+  paginationQuerySchema,
   toggleFollowResultSchema,
 } from "@melodify/contracts/schemas";
 
@@ -34,6 +37,27 @@ export const userRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => app.users.getProfile(request.params.handle, request.user.sub),
+  );
+
+  app.get(
+    "/users/:handle/followers",
+    {
+      preHandler: app.authenticate,
+      schema: {
+        tags: ["perfiles"],
+        summary: "Quién sigue a esa cuenta (paginado por cursor)",
+        params: handleParamsSchema,
+        querystring: paginationQuerySchema,
+        response: {
+          200: cursorPageSchema(authorViewSchema),
+          401: apiErrorBodySchema,
+          404: apiErrorBodySchema,
+          422: apiErrorBodySchema,
+        },
+      },
+    },
+    async (request) =>
+      app.users.listFollowers(request.params.handle, request.user.sub, request.query),
   );
 
   app.get(

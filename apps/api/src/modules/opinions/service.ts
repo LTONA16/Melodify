@@ -37,8 +37,14 @@ export interface ListOpinionsQuery {
   limit: number;
 }
 
+export interface EditOpinionInput {
+  rating: number;
+  text: string;
+}
+
 export interface OpinionsService {
   publish(authorId: string, input: OpinionInput): Promise<OpinionView>;
+  edit(opinionId: string, viewerId: string, input: EditOpinionInput): Promise<OpinionView>;
   getOpinionView(opinionId: string, viewerId: string): Promise<OpinionView>;
   listByWork(
     type: WorkType,
@@ -82,6 +88,7 @@ const MAX_PAGE_LIMIT = 50;
 const SESSION_EXPIRED_MESSAGE = "Tu sesión caducó. Vuelve a iniciar sesión.";
 const OPINION_NOT_FOUND_MESSAGE = "No encontramos esa opinión.";
 const OPINION_EXISTS_MESSAGE = "Ya publicaste una opinión sobre esta obra.";
+const NOT_OPINION_OWNER_MESSAGE = "Solo puedes editar tus propias opiniones.";
 
 const OPINION_VIEW_SELECT = {
   id: true,
@@ -175,19 +182,35 @@ function assertValidRating(rating: number): number {
   return Math.round(rating * 10);
 }
 
-function toAuthorView(author: OpinionRowWithRelations["author"]): AuthorView {
+function toAuthorView(
+  author: OpinionRowWithRelations["author"],
+  followedByMe = false,
+): AuthorView {
   const isDeleted = author.deletedAt !== null;
   return {
     authorId: author.id,
     displayName: isDeleted ? "Cuenta eliminada" : author.displayName,
     handle: isDeleted ? "cuenta_eliminada" : author.handle,
-    followedByMe: false,
+    followedByMe: isDeleted ? false : followedByMe,
   };
+}
+
+export interface OpinionHydrationCounts {
+  likeCount: number;
+  commentCount: number;
+  likedByMe: boolean;
+  followedByMe: boolean;
 }
 
 export function toOpinionView(
   row: OpinionRowWithRelations,
   viewerId: string,
+  hydration: OpinionHydrationCounts = {
+    likeCount: 0,
+    commentCount: 0,
+    likedByMe: false,
+    followedByMe: false,
+  },
 ): OpinionView {
   return {
     opinionId: row.id,
@@ -197,20 +220,79 @@ export function toOpinionView(
       title: row.work.title,
       artist: row.work.artist,
     },
-    author: toAuthorView(row.author),
+    author: toAuthorView(row.author, hydration.followedByMe),
     text: row.text,
     rating: row.rating / 10,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    likeCount: 0,
-    commentCount: 0,
-    likedByMe: false,
+    likeCount: hydration.likeCount,
+    commentCount: hydration.commentCount,
+    likedByMe: hydration.likedByMe,
     isOwn: row.authorId === viewerId,
   };
 }
 
 export function createOpinionsService(options: OpinionsServiceOptions): OpinionsService {
   const { prisma } = options;
+
+  /**
+   * Hidrata contadores reales (`likeCount`, `commentCount`, `likedByMe`,
+   * `author.followedByMe`) en 4 consultas paralelas por lote, sin N+1 (NFR6.3).
+   */
+  async function hydrateOpinionRows(
+    rows: OpinionRowWithRelations[],
+    viewerId: string,
+  ): Promise<OpinionView[]> {
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const opinionIds = rows.map((row) => row.id);
+    const activeAuthorIds = Array.from(
+      new Set(
+        rows.filter((row) => row.author.deletedAt === null).map((row) => row.authorId),
+      ),
+    );
+
+    const [likeGroups, commentGroups, viewerLikes, viewerFollows] = await Promise.all([
+      prisma.like.groupBy({
+        by: ["opinionId"],
+        where: { opinionId: { in: opinionIds } },
+        _count: { _all: true },
+      }),
+      prisma.comment.groupBy({
+        by: ["opinionId"],
+        where: { opinionId: { in: opinionIds } },
+        _count: { _all: true },
+      }),
+      prisma.like.findMany({
+        where: { userId: viewerId, opinionId: { in: opinionIds } },
+        select: { opinionId: true },
+      }),
+      activeAuthorIds.length === 0
+        ? Promise.resolve([])
+        : prisma.follow.findMany({
+            where: { followerId: viewerId, followeeId: { in: activeAuthorIds } },
+            select: { followeeId: true },
+          }),
+    ]);
+
+    const likeCounts = new Map(likeGroups.map((entry) => [entry.opinionId, entry._count._all]));
+    const commentCounts = new Map(
+      commentGroups.map((entry) => [entry.opinionId, entry._count._all]),
+    );
+    const likedSet = new Set(viewerLikes.map((entry) => entry.opinionId));
+    const followedSet = new Set(viewerFollows.map((entry) => entry.followeeId));
+
+    return rows.map((row) =>
+      toOpinionView(row, viewerId, {
+        likeCount: likeCounts.get(row.id) ?? 0,
+        commentCount: commentCounts.get(row.id) ?? 0,
+        likedByMe: likedSet.has(row.id),
+        followedByMe: followedSet.has(row.authorId),
+      }),
+    );
+  }
 
   async function publish(authorId: string, input: OpinionInput): Promise<OpinionView> {
     const author = await prisma.user.findUnique({
@@ -242,6 +324,9 @@ export function createOpinionsService(options: OpinionsServiceOptions): Opinions
           skipDuplicates: true,
         });
 
+        // Fija el mismo instante en `createdAt` y `updatedAt` para que una opinión
+        // recién publicada nunca dispare `opinion_edited` en `/activity` (NFR4.2).
+        const now = new Date();
         return tx.opinion.create({
           data: {
             id: randomUUID(),
@@ -249,18 +334,65 @@ export function createOpinionsService(options: OpinionsServiceOptions): Opinions
             workId,
             rating: ratingTenths,
             text: input.text,
+            createdAt: now,
+            updatedAt: now,
           },
           select: OPINION_VIEW_SELECT,
         });
       }, TX_OPTIONS);
 
-      return toOpinionView(created, authorId);
+      const [view] = await hydrateOpinionRows([created], authorId);
+      return view ?? toOpinionView(created, authorId);
     } catch (error) {
       if (isOpinionDuplicate(error)) {
         throw new ApiError(409, "opinion_already_exists", OPINION_EXISTS_MESSAGE);
       }
       throw error;
     }
+  }
+
+  async function edit(
+    opinionId: string,
+    viewerId: string,
+    input: EditOpinionInput,
+  ): Promise<OpinionView> {
+    const caller = await prisma.user.findUnique({
+      where: { id: viewerId },
+      select: { deletedAt: true },
+    });
+
+    if (caller === null || caller.deletedAt !== null) {
+      throw new ApiError(401, "token_expired", SESSION_EXPIRED_MESSAGE);
+    }
+
+    const existing = await prisma.opinion.findUnique({
+      where: { id: opinionId },
+      select: { id: true, authorId: true },
+    });
+
+    if (existing === null) {
+      throw new ApiError(404, "not_found", OPINION_NOT_FOUND_MESSAGE);
+    }
+
+    if (existing.authorId !== viewerId) {
+      throw new ApiError(403, "not_opinion_owner", NOT_OPINION_OWNER_MESSAGE);
+    }
+
+    const ratingTenths = assertValidRating(input.rating);
+    assertValidOpinionText(input.text);
+
+    const updated = await prisma.opinion.update({
+      where: { id: opinionId },
+      data: {
+        rating: ratingTenths,
+        text: input.text,
+        updatedAt: new Date(),
+      },
+      select: OPINION_VIEW_SELECT,
+    });
+
+    const [view] = await hydrateOpinionRows([updated], viewerId);
+    return view ?? toOpinionView(updated, viewerId);
   }
 
   async function getOpinionView(opinionId: string, viewerId: string): Promise<OpinionView> {
@@ -273,7 +405,8 @@ export function createOpinionsService(options: OpinionsServiceOptions): Opinions
       throw new ApiError(404, "not_found", OPINION_NOT_FOUND_MESSAGE);
     }
 
-    return toOpinionView(row, viewerId);
+    const [view] = await hydrateOpinionRows([row], viewerId);
+    return view ?? toOpinionView(row, viewerId);
   }
 
   async function listOpinionsPage(
@@ -320,7 +453,7 @@ export function createOpinionsService(options: OpinionsServiceOptions): Opinions
         : null;
 
     return {
-      items: pageRows.map((row) => toOpinionView(row, viewerId)),
+      items: await hydrateOpinionRows(pageRows, viewerId),
       nextCursor,
     };
   }
@@ -352,5 +485,5 @@ export function createOpinionsService(options: OpinionsServiceOptions): Opinions
     return listOpinionsPage({}, viewerId, query);
   }
 
-  return { publish, getOpinionView, listByWork, listFeed };
+  return { publish, edit, getOpinionView, listByWork, listFeed };
 }

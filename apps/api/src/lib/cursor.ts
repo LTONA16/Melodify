@@ -75,3 +75,26 @@ export function decodeCursor(raw: string): CursorPosition {
 
   return { createdAt, id: record.i };
 }
+
+const ACTIVITY_CURSOR_PREFIXES: ReadonlySet<string> = new Set([
+  "oc:",
+  "oe:",
+  "lk:",
+  "cm:",
+  "fl:",
+]);
+
+/**
+ * Decodifica el cursor de actividad (`C3`) comprobando un prefijo de fuente
+ * válido (`oc:`, `oe:`, `lk:`, `cm:`, `fl:`) y un identificador no vacío.
+ */
+export function decodeActivityCursor(raw: string): CursorPosition {
+  const position = decodeCursor(raw);
+  const prefix = position.id.slice(0, 3);
+
+  if (!ACTIVITY_CURSOR_PREFIXES.has(prefix) || position.id.length <= 3) {
+    throw invalidCursorError();
+  }
+
+  return position;
+}

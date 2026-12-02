@@ -11,14 +11,18 @@ import {
 
 import type { Env } from "./config/env";
 import { loggerOptions } from "./lib/logger";
+import { activityRoutes } from "./modules/activity/routes";
 import { authRoutes } from "./modules/auth/routes";
+import { engagementRoutes } from "./modules/engagement/routes";
 import { feedRoutes } from "./modules/feed/routes";
 import { healthRoutes } from "./modules/health/routes";
 import { meRoutes } from "./modules/me/routes";
 import { opinionRoutes } from "./modules/opinions/routes";
 import { userRoutes } from "./modules/users/routes";
 import { workRoutes } from "./modules/works/routes";
+import { registerActivity } from "./plugins/activity";
 import { registerAuth } from "./plugins/auth";
+import { registerEngagement } from "./plugins/engagement";
 import { registerErrorHandling } from "./plugins/errors";
 import { registerOpenApi } from "./plugins/openapi";
 import { registerOpinions } from "./plugins/opinions";
@@ -67,10 +71,12 @@ export function buildApp(options: BuildAppOptions) {
   app.setSerializerCompiler(serializerCompiler);
 
   registerErrorHandling(app);
-  registerPrisma(app, { client: options.prisma });
+  registerPrisma(app, { client: options.prisma, databaseUrl: env.DATABASE_URL });
   registerAuth(app, env);
   registerOpinions(app);
   registerUsers(app);
+  registerEngagement(app);
+  registerActivity(app);
 
   if (docs) {
     registerOpenApi(app, API_VERSION);
@@ -92,9 +98,11 @@ export function buildApp(options: BuildAppOptions) {
   app.register(authRoutes, { prefix: "/api/v1" });
   app.register(meRoutes, { prefix: "/api/v1" });
   app.register(opinionRoutes, { prefix: "/api/v1" });
+  app.register(engagementRoutes, { prefix: "/api/v1" });
   app.register(workRoutes, { prefix: "/api/v1" });
   app.register(feedRoutes, { prefix: "/api/v1" });
   app.register(userRoutes, { prefix: "/api/v1" });
+  app.register(activityRoutes, { prefix: "/api/v1" });
 
   return app;
 }
