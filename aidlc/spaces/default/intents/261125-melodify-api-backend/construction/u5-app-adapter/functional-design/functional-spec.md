@@ -60,7 +60,7 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 2. Si la operación no es ya la renovación, el adaptador envía `POST /auth/refresh` con el refresh guardado (BR1.4).
 3. Con un par nuevo, lo guarda, sustituye el token en memoria y repite la operación original **una sola vez**.
 4. Si la operación repetida vuelve a dar `401`, no se reintenta otra vez: se aplica BR1.5.
-5. Si la renovación devuelve `401` (refresh rotado, revocado o caducado), se borra el par, se publica `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el borrador en curso (texto, valoración, obra y clave) se entrega al dueño de borradores, que vive por encima de la cáscara y sobrevive a la vuelta a Acceso (BR4.8).
+5. Si la renovación devuelve `401` (refresh rotado, revocado o caducado), se borra el par, se publica `expired` y la app vuelve a Acceso. Antes de desmontar la pantalla, el borrador en curso (texto, valoración, obra y, si la acción la lleva, la clave de idempotencia) se entrega al dueño de borradores, que vive por encima de la cáscara y sobrevive a la vuelta a Acceso (BR4.8).
 6. Tras reautenticar, la app vuelve a la pantalla de origen con el borrador restaurado; la persona confirma el envío. Un comentario reutiliza la misma clave y no se duplica; una opinión no lleva clave y, si ya se había creado, el `409` lo revela y se ofrece editarla (BR1.5, BR4.2, BR4.6).
 7. Si la renovación falla por red, no se cierra la sesión: la operación termina como `unreachable` (BR2.2) y se ofrece «Reintentar».
 
@@ -93,7 +93,7 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 ### WF-U5-07 — Publicar o editar una opinión
 
 1. La persona elige tipo e identificador de obra, valoración y reseña; la app valida antes de enviar (BR4.7).
-2. Publicar envía `POST /opinions`; editar envía `PATCH /opinions/:id` con la misma forma (BR4.1).
+2. Publicar envía `POST /opinions` con `{ work, rating, text }`; editar envía a `PATCH /opinions/:id` **solo** `{ rating, text }`, porque el cuerpo de esa ruta es un objeto estricto sin `work` y la obra no se reescribe (BR4.1).
 3. El botón de guardar queda deshabilitado mientras el envío está en curso y el resto de la pantalla sigue navegable (BR4.3).
 4. Un `201`/`200` incorpora la opinión al modelo de lectura y notifica (BR4.5); el editor se cierra y se confirma la acción.
 5. Un `422` pinta el mensaje bajo el campo que nombra el servicio; un `409` explica que ya existe una opinión de esa obra para esa cuenta y ofrece editarla (BR4.6).
@@ -130,11 +130,11 @@ Queda fuera de U5: las reglas de negocio del servicio, el esquema de datos, la c
 ### WF-U5-11 — Leer la actividad pública
 
 1. Al abrir Actividad se pide `GET /users/:handle/activity?limit=20`, con el handle propio o el del perfil consultado.
-2. Un `200` con elementos traduce cada acción plana a un evento de la app según BR6.4: «Publicaste una opinión», «Editaste una opinión», «Te gustó una opinión», «Comentaste una opinión» o «Empezaste a seguir a @handle».
-3. El evento toma `opinionId` y `workTitle` de `subject` (para las tres primeras), el extracto de `subject.text` en los comentarios y el handle de `subject.handle` en los seguimientos. El `eventId` se deriva de tipo, fecha e identificador del sujeto, así que es estable entre páginas.
+2. Un `200` con elementos traduce cada acción plana a un evento de la app según BR6.4, con los cinco tipos de la app: `opinionCreated` («Publicaste una opinión»), `opinionEdited` («Editaste tu opinión»), `opinionLiked` («Te gustó una opinión»), `opinionCommented` («Comentaste una opinión») y `followed` («Empezaste a seguir a @handle»).
+3. El evento toma `opinionId` y `workTitle` de `subject` en las cuatro acciones sobre opiniones, el extracto de `subject.text` en los comentarios y el handle de `subject.handle` en los seguimientos; todos esos campos son opcionales en el modelo de la app porque `followed` no tiene opinión. El `eventId` se deriva de tipo, fecha e identificador del sujeto, así que es estable entre páginas.
 4. La app agrupa por día (hoy, ayer, fecha) conservando el orden recibido y ofrece «Cargar más» con el cursor.
 5. Una página vacía con cursor nulo publica `empty` con «Todavía no hay actividad pública.»; un fallo publica `error` con «Reintentar» (BR2.6).
-6. Un tipo de acción desconocido no se pinta y no rompe la lista.
+6. Un tipo de acción desconocido, o un `subject` ausente o sin el campo que el tipo necesita, se descarta en silencio: no se pinta una fila vacía y no se rompe la lista.
 
 ## Máquinas de estado
 
@@ -205,7 +205,7 @@ Text fallback: una acción empieza en `idle`. Al confirmar con datos válidos pa
 | **Actividad** | «Todavía no hay actividad pública.» | Esqueleto de grupos | Grupos de acciones públicas | Aviso con «Reintentar» |
 | **Detalle de obra** | «Todavía no hay opiniones de esta obra.» | Esqueleto de tarjetas | Opiniones y media | Aviso con «Reintentar» |
 | **Comentarios** | «Todavía no hay comentarios. Sé el primero en comentar.» | Esqueleto de comentarios | Lista ordenada y compositor | Aviso con «Reintentar» |
-| **Perfil** | Perfil sin biografía ni avatar (no es error) | «Cargando perfil» | Handle, nombre, contadores y opiniones | Aviso con «Reintentar» |
+| **Perfil** | Perfil sin biografía ni avatar (no es error) | «Cargando perfil» | Handle, nombre, contadores y acciones | Aviso con «Reintentar» |
 | **Acceso** | — | Entrada en curso | Pasa a Inicio | Error de credenciales bajo Contraseña; servicio caído con «Reintentar» |
 | **Aviso de degradación** | Oculto mientras el servicio responde | «Comprobando el servicio…» | Desaparece y muestra datos frescos | «El servicio no responde. Estás viendo contenido de ejemplo.» con «Reintentar» |
 
