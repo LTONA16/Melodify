@@ -206,3 +206,61 @@ describe("LoginScreen", () => {
     expect(screen.getByTestId("login-password").props.value).toBe("secreta");
   });
 });
+
+describe("LoginScreen — u5-app-adapter (checking, expired, 422 por campo)", () => {
+  it("en estado checking muestra «Comprobando tu sesión…» y deshabilita el envío", () => {
+    render(
+      <ThemeProvider scheme="light">
+        <LoginScreen
+          session={{ signIn: jest.fn(async () => SIGNED_IN) }}
+          onSignedIn={() => {}}
+          sessionStatus="checking"
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("login-checking-banner")).toHaveTextContent(
+      "Comprobando tu sesión…",
+    );
+    expect(screen.getByTestId("login-submit").props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+  });
+
+  it("en estado expired pinta el aviso de caducidad y preserva el handle", () => {
+    render(
+      <ThemeProvider scheme="light">
+        <LoginScreen
+          session={{ signIn: jest.fn(async () => SIGNED_IN) }}
+          onSignedIn={() => {}}
+          sessionStatus="expired"
+          initialHandle="anaruiz"
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("login-expired-banner")).toHaveTextContent(
+      "Tu sesión ha caducado. Vuelve a entrar.",
+    );
+    expect(screen.getByTestId("login-handle").props.value).toBe("anaruiz");
+  });
+
+  it("pinta errores 422 bajo el campo indicado (handle o password)", async () => {
+    const signIn = jest.fn(async (): Promise<SignInResult> => ({
+      code: 422,
+      field: "handle",
+      message: "El handle solo admite letras, números y guion bajo.",
+    }));
+
+    renderLogin(signIn);
+    fillCredentials("bad!", "secreta123");
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("login-submit"));
+    });
+
+    expect(screen.getByTestId("login-handle-error")).toHaveTextContent(
+      "El handle solo admite letras, números y guion bajo.",
+    );
+  });
+});

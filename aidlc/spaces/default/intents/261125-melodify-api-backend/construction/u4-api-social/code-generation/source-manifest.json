@@ -1,0 +1,33 @@
+{
+  "stage": "code-generation",
+  "unit": "u4-api-social",
+  "version": 1,
+  "writes": [
+    { "path": "apps/api/.env.example" },
+    { "path": "apps/api/src/app.ts" },
+    { "path": "apps/api/src/lib/cursor.ts" },
+    { "path": "apps/api/src/lib/logger.ts" },
+    { "path": "apps/api/src/lib/text.ts" },
+    { "path": "apps/api/src/modules/activity/routes.ts" },
+    { "path": "apps/api/src/modules/activity/service.ts" },
+    { "path": "apps/api/src/modules/engagement/routes.ts" },
+    { "path": "apps/api/src/modules/engagement/service.ts" },
+    { "path": "apps/api/src/modules/me/routes.ts" },
+    { "path": "apps/api/src/modules/opinions/routes.ts" },
+    { "path": "apps/api/src/modules/opinions/service.ts" },
+    { "path": "apps/api/src/modules/users/routes.ts" },
+    { "path": "apps/api/src/modules/users/service.ts" },
+    { "path": "apps/api/src/plugins/activity.ts" },
+    { "path": "apps/api/src/plugins/auth.ts" },
+    { "path": "apps/api/src/plugins/engagement.ts" },
+    { "path": "apps/api/src/plugins/prisma.ts" },
+    { "path": "apps/api/test/activity.test.ts" },
+    { "path": "apps/api/test/auth.test.ts" },
+    { "path": "apps/api/test/cursor.test.ts" },
+    { "path": "apps/api/test/engagement.test.ts" },
+    { "path": "apps/api/test/env.test.ts" },
+    { "path": "apps/api/test/opinions.test.ts" },
+    { "path": "apps/api/test/text.test.ts" },
+    { "path": "apps/api/test/users.test.ts" }
+  ]
+}

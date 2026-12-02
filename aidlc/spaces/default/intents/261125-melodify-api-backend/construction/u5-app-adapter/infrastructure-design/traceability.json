@@ -1,0 +1,42 @@
+{
+  "stage": "infrastructure-design",
+  "unit": "u5-app-adapter",
+  "upstream_ids": [
+    "NFR3.1",
+    "NFR3.3",
+    "NFR4.1",
+    "NFR4.2",
+    "NFR5.1",
+    "NFR5.2",
+    "NFR6.1",
+    "NFR2.1",
+    "NFR7.1",
+    "NFR9.1",
+    "NFR3.2",
+    "NFR1.1",
+    "NFR1.4",
+    "NFR8.1",
+    "NFR10.1",
+    "NFR1.2",
+    "NFR1.3"
+  ],
+  "coverage": [
+    { "id": "NFR3.1", "status": "OK", "target": "monitoring-design.md > Umbrales operativos en cliente (timeout 10_000 ms en HttpClient)" },
+    { "id": "NFR3.3", "status": "OK", "target": "monitoring-design.md > Registros y telemetría local (sonda GET /api/v1/health)" },
+    { "id": "NFR4.1", "status": "OK", "target": "monitoring-design.md > Umbrales operativos en cliente (renovación única en vuelo)" },
+    { "id": "NFR4.2", "status": "N/A", "target": "idempotencia de botones e idempotencyKey resuelta en lógica de cliente sin recurso de infraestructura" },
+    { "id": "NFR5.1", "status": "N/A", "target": "mapeo de WorkType y preservación de externalId resueltos en ViewMapper de aplicación" },
+    { "id": "NFR5.2", "status": "N/A", "target": "conteo por grafemas, precisión 0.5 y FollowingList resueltos en validadores/mappers de aplicación" },
+    { "id": "NFR6.1", "status": "N/A", "target": "tamaño de página limit=20/50 y suscripción de ContentGateway resueltos en lógica de aplicación" },
+    { "id": "NFR2.1", "status": "OK", "target": "infrastructure-specification.md > Recursos compartidos en el dispositivo (custodia de sesión y respaldo en offline)" },
+    { "id": "NFR7.1", "status": "OK", "target": "monitoring-design.md > Registros y telemetría local (logger sin PII y OfflineBanner)" },
+    { "id": "NFR9.1", "status": "OK", "target": "infrastructure-specification.md > Topología de despliegue local (Expo Go SDK 58 y EXPO_PUBLIC_API_URL)" },
+    { "id": "NFR3.2", "status": "OK", "target": "infrastructure-specification.md > Recursos compartidos en el dispositivo (ContentStore en RAM solo lectura)" },
+    { "id": "NFR1.1", "status": "OK", "target": "infrastructure-specification.md > Recursos compartidos en el dispositivo (expo-secure-store exclusivo)" },
+    { "id": "NFR1.4", "status": "OK", "target": "infrastructure-specification.md > Topología de despliegue local (autenticación contra /api/v1 real)" },
+    { "id": "NFR8.1", "status": "OK", "target": "cicd-pipeline.md > Puertas de integración continua (typecheck, lint y jest --coverage >= 80%)" },
+    { "id": "NFR10.1", "status": "OK", "target": "infrastructure-specification.md > Topología de despliegue local (reinicio local de sesión/almacenes tras borrado LFPDPPP)" },
+    { "id": "NFR1.2", "status": "OK", "target": "infrastructure-specification.md > Recursos compartidos en el dispositivo (aislamiento frente a Spotify PKCE)" },
+    { "id": "NFR1.3", "status": "OK", "target": "cicd-pipeline.md > Puertas de integración continua (reglas ESLint de frontera móvil sin Zod/apps/api)" }
+  ]
+}

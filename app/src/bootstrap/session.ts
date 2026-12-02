@@ -1,20 +1,42 @@
 /**
- * La **única** instancia de sesión de la app (C3), construida en el punto de
- * composición y exportada de aquí.
+ * La **única** instancia de sesión de la app (C3 v1.2.0) y sus adaptadores HTTP
+ * compartidos (`HttpClient`, `ApiClient`, `ServiceAvailability` y `DraftStore`).
  *
- * Por qué vive en este archivo: `packages/app-session` publica sus cuatro
- * operaciones sobre una instancia por defecto, y la app necesita inyectarle el
- * logger del proyecto (NFR9.1). Si `App.tsx` construyera además la suya, habría dos
- * instancias y quien llamara a una no movería a la otra: desconectar por la
- * instancia publicada no devolvería la app a Login, que es justo el punto de
- * integración que la especificación funcional ofrece a U2 (US1.3, F5).
- *
- * Por eso U2 debe cerrar sesión con esta misma instancia: `appSession.signOut()`
- * publica el cambio, la suscripción del arranque lo escucha y la app vuelve al
- * Login sin navegar a mano.
+ * Cuando `EXPO_PUBLIC_API_URL` está configurada, `appSession` recibe
+ * `apiClient` como transporte real (`POST /auth/login`, `POST /auth/refresh`,
+ * `POST /auth/logout` y `GET /me`). Cuando falta la variable (p. ej. en pruebas
+ * sin servicio o Expo Go sin backend), conserva el modo de respaldo.
  */
-import { createAppSession, type AppSession } from "@melodify/app-session";
+import {
+  createAppSession,
+  type AuthenticatedSession,
+} from "@melodify/app-session";
 
+import { createApiClient } from "../data/api-client";
+import { createDraftStore } from "../data/draft-store";
+import { createHttpClient } from "../data/http-client";
+import { createServiceAvailability } from "../data/service-availability";
 import { logger } from "./logger";
 
-export const appSession: AppSession = createAppSession({ logger });
+export const httpClient = createHttpClient({ log: logger });
+
+export const apiClient = createApiClient({
+  http: httpClient,
+  log: logger,
+});
+
+export const serviceAvailability = createServiceAvailability({
+  http: httpClient,
+  log: logger,
+});
+
+export const draftStore = createDraftStore();
+
+export const hasRemoteApi = httpClient.baseUrl !== null;
+
+export const appSession: AuthenticatedSession = createAppSession({
+  logger,
+  ...(hasRemoteApi ? { transport: apiClient } : {}),
+});
+
+apiClient.attachSession(appSession);

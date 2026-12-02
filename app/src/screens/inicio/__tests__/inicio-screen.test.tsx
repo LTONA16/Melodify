@@ -23,6 +23,8 @@ import {
 import { ThemeProvider } from "@melodify/design-system";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { InicioScreen } from "../InicioScreen";
 
 /**
@@ -383,5 +385,201 @@ describe("InicioScreen", () => {
     expect(screen.getByText("Para ti")).toBeVisible();
     expect(screen.getByTestId("skeleton-card-3")).toBeTruthy();
     expect(screen.queryAllByTestId(/^opinion-card-/)).toHaveLength(0);
+  });
+});
+
+describe("InicioScreen — u5-app-adapter (ContentGateway, cursor y offline)", () => {
+  it("pinta el feed, pagina con «Cargar más», cae al respaldo offline y recupera con /health", async () => {
+
+    let mode: "page1" | "offline" | "recovered" = "page1";
+    const api = {
+      async request<T>(req: {
+        path: string;
+        query?: Record<string, string | number | null | undefined>;
+      }) {
+        if (mode === "offline") {
+          return {
+            ok: false as const,
+            kind: "unreachable" as const,
+            status: null,
+            message: "Sin red.",
+          };
+        }
+        if (req.path === "/feed" && req.query?.cursor === "c1") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              items: [
+                {
+                  opinionId: "op-rem-2",
+                  work: {
+                    type: "cancion" as const,
+                    externalId: "w-2",
+                    title: "Segunda Obra",
+                    artist: "Artista B",
+                  },
+                  author: {
+                    authorId: "u-2",
+                    displayName: "Clara",
+                    handle: "clara",
+                    followedByMe: false,
+                  },
+                  text: "Segunda reseña",
+                  rating: 4.5,
+                  createdAt: NOW,
+                  updatedAt: NOW,
+                  likeCount: 0,
+                  commentCount: 0,
+                  likedByMe: false,
+                  isOwn: false,
+                },
+              ],
+              nextCursor: null,
+            } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            items: [
+              {
+                opinionId: mode === "recovered" ? "op-fresh" : "op-rem-1",
+                work: {
+                  type: "cancion" as const,
+                  externalId: "w-1",
+                  title: mode === "recovered" ? "Obra Fresca" : "Primera Obra",
+                  artist: "Artista A",
+                },
+                author: {
+                  authorId: "u-1",
+                  displayName: "Ana",
+                  handle: "ana",
+                  followedByMe: false,
+                },
+                text: "Primera reseña",
+                rating: 3.5,
+                createdAt: NOW,
+                updatedAt: NOW,
+                likeCount: 1,
+                commentCount: 0,
+                likedByMe: false,
+                isOwn: false,
+              },
+            ],
+            nextCursor: mode === "recovered" ? null : "c1",
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const backup = createContentStore({ now: NOW });
+    const gateway = createContentGateway({ api, availability, backup });
+    gateway.setViewer({ userId: DEMO, handle: "demo" });
+    const net = networkDouble(true);
+    const catalog = createCatalog({
+      content: backup,
+      connectivity: net.connectivity,
+      session: null,
+      search: null,
+      resolve: null,
+    });
+
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "disconnected",
+        subscribe: (listener) => {
+          listener("disconnected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <InicioScreen
+              session={signedInSession()}
+              catalog={catalog}
+              gateway={gateway}
+              availability={availability}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId("opinion-card-op-rem-1");
+    fireEvent.press(screen.getByText("Cargar más"));
+    await screen.findByTestId("opinion-card-op-rem-2");
+
+    // Corte de servicio -> sirve respaldo local con banner y «Reintentar».
+    mode = "offline";
+    await act(async () => {
+      await gateway.loadFeed();
+    });
+
+    expect(
+      screen.getByText("El servicio no responde. Estás viendo contenido de ejemplo."),
+    ).toBeVisible();
+    expect(screen.getByTestId("opinion-card-op-001")).toBeTruthy();
+
+    // Recuperación vía «Reintentar» -> GET /health 200 sustituye el respaldo.
+    mode = "recovered";
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("banner-action"));
+    });
+    await screen.findByTestId("opinion-card-op-fresh");
+
+    // Tocar tarjeta abre detalle, y chip Spotify navega según estado.
+    fireEvent.press(screen.getByTestId("opinion-card-op-fresh"));
+    expect(global.openOpinionDetail).toHaveBeenCalledWith({
+      opinionId: "op-fresh",
+    });
+    fireEvent.press(screen.getByTestId("spotify-chip"));
+    expect(shell.spotify.connect).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,22 @@
+{
+  "stage": "code-generation",
+  "unit": "u1-schema-base",
+  "version": 1,
+  "writes": [
+    {
+      "path": "apps/api/prisma/schema.prisma"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130054500_schema_contract_u1/migration.sql"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130054500_schema_contract_u1/down.sql"
+    },
+    {
+      "path": "apps/api/test/schema-u1.test.ts"
+    },
+    {
+      "path": "apps/api/test/users.test.ts"
+    }
+  ]
+}

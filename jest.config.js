@@ -28,6 +28,10 @@ module.exports = {
     "^@melodify/spotify$": "<rootDir>/packages/spotify/src",
     "^@melodify/spotify/auth$": "<rootDir>/packages/spotify/src/auth",
     "^@melodify/spotify/catalog$": "<rootDir>/packages/spotify/src/catalog",
+    // El subpath `schemas` es el único punto de entrada en tiempo de ejecución
+    // del paquete de contratos (Zod). Va antes que la raíz para que no lo capture.
+    "^@melodify/contracts/schemas$": "<rootDir>/packages/contracts/src/schemas",
+    "^@melodify/contracts$": "<rootDir>/packages/contracts/src",
   },
   testMatch: [
     "<rootDir>/app/src/**/*.test.{ts,tsx}",
@@ -41,6 +45,9 @@ module.exports = {
     "!**/*.test.{ts,tsx}",
     "!**/jest.setup.*",
     "!app/index.ts",
+    // Los contratos compartidos exportan tipos y esquemas Zod; sus pruebas viven
+    // en `packages/contracts/src/**` y también corren aquí. El suite con base de
+    // datos de `apps/api` sigue en Vitest, con su propio suelo.
   ],
   // Las pruebas de pantalla montan el árbol completo con `findBy*`, y con la
   // instrumentación de cobertura el arranque de la app pasa de los 5 s por defecto.
@@ -58,5 +65,6 @@ module.exports = {
     "./packages/catalog/src/**": { lines: 80 },
     "./packages/connectivity/src/**": { lines: 80 },
     "./packages/spotify/src/**": { lines: 80 },
+    "./packages/contracts/src/**": { lines: 80 },
   },
 };

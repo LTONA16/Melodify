@@ -74,3 +74,99 @@ export function createSessionRecord(startedAt: string): SessionRecord {
 export function serializeSessionRecord(record: SessionRecord): string {
   return JSON.stringify(record);
 }
+
+/**
+ * El registro real de sesión: la cuenta y su par de tokens, guardado en el
+ * almacenamiento seguro (BR1.1, NFR3.2).
+ *
+ * Por qué conviven dos registros: la versión anterior guardaba solo la cuenta de
+ * demostración, y una app instalada no puede quedarse fuera al actualizarse. El
+ * registro antiguo se sigue leyendo y el nuevo se escribe solo cuando hay
+ * servicio con el que hablar.
+ */
+export interface TokenSessionRecord {
+  userId: string;
+  handle: string;
+  displayName: string;
+  accessToken: string;
+  refreshToken: string;
+  /** Momento de la entrada, ISO 8601 con zona. */
+  startedAt: string;
+}
+
+/** Lo que puede haber en la clave: el registro viejo o el nuevo. */
+export type StoredSession =
+  | { kind: "legacy"; record: SessionRecord }
+  | { kind: "tokens"; record: TokenSessionRecord };
+
+const MAX_USER_ID = 128;
+const MAX_HANDLE = 30;
+const MAX_DISPLAY_NAME = 40;
+/** Un JWT ronda el kilobyte; el tope evita que un valor enorme entre al estado. */
+const MAX_TOKEN = 4096;
+
+function isBoundedString(value: unknown, max: number): value is string {
+  return typeof value === "string" && value !== "" && value.length <= max;
+}
+
+/**
+ * Lee la clave de sesión y devuelve la forma que corresponda, o `null` si no es
+ * un registro válido. Se valida todo antes de usarlo: cualquiera puede escribir
+ * en esa clave (NFR3.5), y un token con forma rara no debe llegar a la cabecera
+ * `Authorization`.
+ */
+export function parseStoredSession(raw: string | null): StoredSession | null {
+  if (raw === null || raw === "") {
+    return null;
+  }
+
+  const legacy = parseSessionRecord(raw);
+  if (legacy !== null) {
+    return { kind: "legacy", record: legacy };
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(value)) {
+    return null;
+  }
+  if (
+    !isBoundedString(value.userId, MAX_USER_ID) ||
+    !isBoundedString(value.handle, MAX_HANDLE) ||
+    !isBoundedString(value.displayName, MAX_DISPLAY_NAME) ||
+    !isBoundedString(value.accessToken, MAX_TOKEN) ||
+    !isBoundedString(value.refreshToken, MAX_TOKEN) ||
+    !isIsoTimestampWithZone(value.startedAt)
+  ) {
+    return null;
+  }
+
+  // Objeto nuevo a propósito: los campos extra del JSON no se propagan.
+  return {
+    kind: "tokens",
+    record: {
+      userId: value.userId,
+      handle: value.handle,
+      displayName: value.displayName,
+      accessToken: value.accessToken,
+      refreshToken: value.refreshToken,
+      startedAt: value.startedAt,
+    },
+  };
+}
+
+export function serializeTokenRecord(record: TokenSessionRecord): string {
+  return JSON.stringify({
+    userId: record.userId,
+    handle: record.handle,
+    displayName: record.displayName,
+    accessToken: record.accessToken,
+    refreshToken: record.refreshToken,
+    startedAt: record.startedAt,
+  });
+}

@@ -1,0 +1,309 @@
+{
+  "stage": "infrastructure-design",
+  "unit": "u3-api-skeleton",
+  "upstream_ids": [
+    "NFR6.1",
+    "NFR6.4",
+    "NFR6.5",
+    "NFR6.8",
+    "NFR3.1",
+    "NFR8.1",
+    "NFR8.3",
+    "NFR9.1",
+    "NFR6.3",
+    "NFR6.2",
+    "NFR1.7",
+    "NFR6.7",
+    "NFR1.1",
+    "NFR1.8",
+    "NFR2.1",
+    "NFR2.5",
+    "NFR10.1",
+    "NFR10.3",
+    "NFR7.2",
+    "NFR7.4",
+    "NFR9.2",
+    "NFR1.4",
+    "NFR1.2",
+    "NFR2.2",
+    "NFR2.4",
+    "NFR2.3",
+    "NFR1.3",
+    "NFR3.6",
+    "NFR1.5",
+    "NFR1.6",
+    "NFR5.5",
+    "NFR10.2",
+    "NFR3.5",
+    "NFR8.2",
+    "NFR9.3",
+    "NFR9.4",
+    "NFR6.6",
+    "NFR5.4",
+    "NFR4.1",
+    "NFR4.3",
+    "NFR5.1",
+    "NFR8.4",
+    "NFR3.2",
+    "NFR3.4",
+    "NFR3.3",
+    "NFR4.2",
+    "NFR5.2",
+    "NFR5.3",
+    "NFR7.1",
+    "NFR7.3"
+  ],
+  "coverage": [
+    {
+      "id": "NFR6.1",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura y monitoring-design.md §SLIs/SLOs (requestTimeout 10_000 ms en proceso Node/Fastify)"
+    },
+    {
+      "id": "NFR6.4",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Shared Infrastructure (frontera de tablas entre U3 y U4 sobre la misma BD)"
+    },
+    {
+      "id": "NFR6.5",
+      "status": "N/A",
+      "target": "lógica de paginación por keyset (limit 1..50, take limit+1) en aplicación; no requiere recurso de infraestructura aparte"
+    },
+    {
+      "id": "NFR6.8",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue (sin cron jobs ni procesos de archivado; almacenamiento único melodify-pgdata)"
+    },
+    {
+      "id": "NFR3.1",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura (connect_timeout=5, healthcheck pg_isready, sonda HTTP 2s y timeouts Fastify)"
+    },
+    {
+      "id": "NFR8.1",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue (proceso Node.js 22 + Fastify 5 + Zod en apps/api)"
+    },
+    {
+      "id": "NFR8.3",
+      "status": "N/A",
+      "target": "elección de librerías criptográficas en proceso (@node-rs/argon2, @fastify/jwt, node:crypto); sin servicio criptográfico externo"
+    },
+    {
+      "id": "NFR9.1",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue y §Shared Infrastructure (un único proceso Fastify sirve toda /api/v1)"
+    },
+    {
+      "id": "NFR6.3",
+      "status": "N/A",
+      "target": "patrón de consultas Prisma agrupadas sin N+1 en aplicación; comparte el único contenedor PostgreSQL"
+    },
+    {
+      "id": "NFR6.2",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue (dimensionamiento local de memoria para Argon2id 19 MiB acotado por rate-limit)"
+    },
+    {
+      "id": "NFR1.7",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue y §Servicios de infraestructura (trustProxy=false en LAN, puerto 55432 local, almacén en memoria de rate-limit)"
+    },
+    {
+      "id": "NFR6.7",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura (PrismaClient único y ausencia explícita de Redis/caché externa)"
+    },
+    {
+      "id": "NFR1.1",
+      "status": "N/A",
+      "target": "derivación Argon2id de contraseñas en capa de aplicación; no requiere HSM ni KMS externo en entorno local"
+    },
+    {
+      "id": "NFR1.8",
+      "status": "OK",
+      "target": "cicd-pipeline.md §Gestión de secretos y infrastructure-specification.md §Servicios (sin secretos ni variables de Spotify en .env o CI)"
+    },
+    {
+      "id": "NFR2.1",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura (ACCESS_TOKEN_TTL y REFRESH_TOKEN_TTL_DAYS configurados por entorno)"
+    },
+    {
+      "id": "NFR2.5",
+      "status": "N/A",
+      "target": "regla idempotente de cierre de sesión sobre refresh_tokens; usa la instancia PostgreSQL ya provista"
+    },
+    {
+      "id": "NFR10.1",
+      "status": "N/A",
+      "target": "transacción de registro + ConsentRecord en lógica de dominio; persiste en la BD PostgreSQL de U1"
+    },
+    {
+      "id": "NFR10.3",
+      "status": "N/A",
+      "target": "compatibilidad de datos para borrado en U4 sin migraciones nuevas en U3; no altera infraestructura"
+    },
+    {
+      "id": "NFR7.2",
+      "status": "OK",
+      "target": "monitoring-design.md §Logs y trazas (redacción Pino en stdout JSON antes de emitir logs)"
+    },
+    {
+      "id": "NFR7.4",
+      "status": "OK",
+      "target": "monitoring-design.md §Métricas y KPIs y §Alertas (sonda /api/v1/health contra PostgreSQL en 2s con 503 veraz)"
+    },
+    {
+      "id": "NFR9.2",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue y §Servicios (Swagger UI deshabilitado cuando NODE_ENV=production)"
+    },
+    {
+      "id": "NFR1.4",
+      "status": "N/A",
+      "target": "revalidación de entradas con Zod compartido en aplicación; no requiere WAF externo en LAN"
+    },
+    {
+      "id": "NFR1.2",
+      "status": "N/A",
+      "target": "almacenamiento SHA-256 de refresh tokens en dominio sobre tabla de U1"
+    },
+    {
+      "id": "NFR2.2",
+      "status": "N/A",
+      "target": "caducidad exacta verificada con el reloj del proceso Node sin margen de gracia"
+    },
+    {
+      "id": "NFR2.4",
+      "status": "N/A",
+      "target": "contenido mínimo del payload JWT en plugins/auth.ts; sin infraestructura propia"
+    },
+    {
+      "id": "NFR2.3",
+      "status": "N/A",
+      "target": "rotación atómica y revocación de familia en transacción Prisma; sin estado en infraestructura aparte"
+    },
+    {
+      "id": "NFR1.3",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Shared Infrastructure y cicd-pipeline.md §Gestión de secretos (.env fuera de git, secretos efímeros en CI)"
+    },
+    {
+      "id": "NFR3.6",
+      "status": "OK",
+      "target": "monitoring-design.md §Alertas (fallo rápido en arranque con código de salida 1 si falta configuración)"
+    },
+    {
+      "id": "NFR1.5",
+      "status": "N/A",
+      "target": "sobre de error canónico en español con field; decisión de capa HTTP sin recurso de infraestructura"
+    },
+    {
+      "id": "NFR1.6",
+      "status": "N/A",
+      "target": "filtrado de respuestas por esquemas Zod y vistas puras en aplicación"
+    },
+    {
+      "id": "NFR5.5",
+      "status": "N/A",
+      "target": "conteo de grafemas visibles con Intl.Segmenter en dominio; sin dependencia de infraestructura"
+    },
+    {
+      "id": "NFR10.2",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura (rate-limit en memoria sin persistencia de IP y sin almacenamiento de archivos)"
+    },
+    {
+      "id": "NFR3.5",
+      "status": "OK",
+      "target": "monitoring-design.md §Alertas y §SLIs/SLOs (503 en /health y 5xx en rutas con BD caída)"
+    },
+    {
+      "id": "NFR8.2",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Servicios de infraestructura y cicd-pipeline.md §Rollback (postgres:16-alpine en Docker Compose sin migraciones nuevas en U3)"
+    },
+    {
+      "id": "NFR9.3",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Despliegue y cicd-pipeline.md §Estrategia de ramas (solo portátil + LAN + CI sin despliegue remoto)"
+    },
+    {
+      "id": "NFR9.4",
+      "status": "OK",
+      "target": "cicd-pipeline.md §Estrategia de ramas (validación continua de contratos bajo /api/v1 antes de squash merge)"
+    },
+    {
+      "id": "NFR6.6",
+      "status": "OK",
+      "target": "infrastructure-specification.md §Shared Infrastructure (uso exclusivo de índices de U1 en Postgres sin migración en U3)"
+    },
+    {
+      "id": "NFR5.4",
+      "status": "N/A",
+      "target": "codificación/decodificación de cursor opaco en dominio; sin almacén de cursores en infraestructura"
+    },
+    {
+      "id": "NFR4.1",
+      "status": "N/A",
+      "target": "restricciones UNIQUE en esquema U1 ya existente; sin recurso adicional"
+    },
+    {
+      "id": "NFR4.3",
+      "status": "N/A",
+      "target": "respuestas explícitas 409/401/5xx en capa de aplicación"
+    },
+    {
+      "id": "NFR5.1",
+      "status": "N/A",
+      "target": "conservación opaca de externalId en dominio y contrato"
+    },
+    {
+      "id": "NFR8.4",
+      "status": "OK",
+      "target": "cicd-pipeline.md §Etapas del pipeline de CI (Vitest v8 con Postgres 16 de servicio y TEST_DATABASE_URL, umbrales 80/80/80/70)"
+    },
+    {
+      "id": "NFR3.2",
+      "status": "N/A",
+      "target": "transacciones Prisma multi-entidad en lógica de servicio sobre PostgreSQL de U1"
+    },
+    {
+      "id": "NFR3.4",
+      "status": "N/A",
+      "target": "rotación atómica de refresh token en servicio sobre PostgreSQL de U1"
+    },
+    {
+      "id": "NFR3.3",
+      "status": "N/A",
+      "target": "emisión de respuesta tras commit en servicio; sin colas ni broker"
+    },
+    {
+      "id": "NFR4.2",
+      "status": "N/A",
+      "target": "operaciones concurrentes idempotentes mediante restricciones de PostgreSQL en servicio"
+    },
+    {
+      "id": "NFR5.2",
+      "status": "N/A",
+      "target": "normalización a minúsculas de handle en capa de dominio"
+    },
+    {
+      "id": "NFR5.3",
+      "status": "N/A",
+      "target": "manejo de timestamptz(3) e ISO 8601 en aplicación y esquema U1"
+    },
+    {
+      "id": "NFR7.1",
+      "status": "OK",
+      "target": "monitoring-design.md §Logs y trazas e infrastructure-specification.md §Servicios (LOG_LEVEL en env y stdout JSON Pino)"
+    },
+    {
+      "id": "NFR7.3",
+      "status": "OK",
+      "target": "monitoring-design.md §Alertas (error no controlado registrado en stdout JSON y devuelto sin traza al cliente)"
+    }
+  ],
+  "reverse": []
+}

@@ -1,8 +1,7 @@
 /**
- * La media de las valoraciones de una obra, redondeada al entero más cercano y con
- * `.5` hacia arriba (F9). Vive aparte de las pantallas para que el detalle de obra y
- * el de opinión redondeen igual: dos copias del mismo redondeo acaban discrepando en
- * el borde exacto.
+ * La media de las valoraciones de una obra, conservando precisión de `0.5`
+ * (BR3.7). Vive aparte de las pantallas para que el detalle de obra y el de
+ * opinión redondeen igual.
  */
 export function averageRating(ratings: readonly number[]): number {
   if (ratings.length === 0) {
@@ -10,5 +9,5 @@ export function averageRating(ratings: readonly number[]): number {
   }
 
   const total = ratings.reduce((sum, rating) => sum + rating, 0);
-  return Math.floor(total / ratings.length + 0.5);
+  return Math.round((total / ratings.length) * 2) / 2;
 }

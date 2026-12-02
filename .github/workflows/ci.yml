@@ -61,6 +61,10 @@ jobs:
               working-directory: ${{ steps.project-dir.outputs.path }}
               run: npm ci
 
+            - name: Generar cliente Prisma (@melodify/api)
+              if: steps.project-dir.outputs.path == '.'
+              run: npm run -w @melodify/api db:generate
+
             - name: Validar sintaxis de código (TypeScript)
               working-directory: ${{ steps.project-dir.outputs.path }}
               run: npm run typecheck
@@ -82,3 +86,50 @@ jobs:
               env:
                   PR_TITLE: ${{ github.event.pull_request.title }}
               run: printf '%s\n' "$PR_TITLE" | npx --no-install commitlint
+
+    api-tests:
+        name: Pruebas de Integración API (Vitest + PostgreSQL)
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:16-alpine
+                env:
+                    POSTGRES_USER: melodify
+                    POSTGRES_PASSWORD: melodify
+                    POSTGRES_DB: melodify_test
+                ports:
+                    - "5432:5432"
+                options: >-
+                    --health-cmd="pg_isready -U melodify -d melodify_test"
+                    --health-interval=5s
+                    --health-timeout=5s
+                    --health-retries=10
+        steps:
+            - name: Clonar repositorio
+              uses: actions/checkout@v4
+
+            - name: Configurar Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: "npm"
+                  cache-dependency-path: package-lock.json
+
+            - name: Instalar dependencias
+              run: npm ci
+
+            - name: Generar cliente Prisma (@melodify/api)
+              run: npm run -w @melodify/api db:generate
+
+            - name: Aplicar migraciones en base de pruebas
+              env:
+                  DATABASE_URL: postgresql://melodify:melodify@localhost:5432/melodify_test?schema=public
+              run: npm --workspace @melodify/api run db:deploy
+
+            - name: Ejecutar suite Vitest y cobertura (@melodify/api)
+              env:
+                  NODE_ENV: test
+                  DATABASE_URL: postgresql://melodify:melodify@localhost:5432/melodify_test?schema=public
+                  TEST_DATABASE_URL: postgresql://melodify:melodify@localhost:5432/melodify_test?schema=public
+                  CONSENT_NOTICE_VERSION: 2026-11-v1
+              run: npm --workspace @melodify/api exec -- vitest run --coverage

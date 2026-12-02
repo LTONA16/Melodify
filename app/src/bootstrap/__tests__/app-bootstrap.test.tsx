@@ -11,6 +11,7 @@ import {
 import { SESSION_STORAGE_KEY } from "@melodify/app-session";
 
 import { App } from "../App";
+import { appSession } from "../session";
 
 /**
  * `expo-network` se dobla con un oyente que la prueba puede mover: la app monta la
@@ -303,5 +304,22 @@ describe("arranque de la app", () => {
     expect(await screen.findByTestId("snackbar-message")).toHaveTextContent(
       /sigues a @/,
     );
+  });
+
+  it("AuthGate muestra el aviso de sesión caducada conservando el handle al expirar la sesión", async () => {
+    readItem.mockResolvedValue(VALID_RECORD);
+
+    render(<App />);
+    await screen.findByText("Para ti");
+
+    await act(async () => {
+      await appSession.expire();
+    });
+
+    await screen.findByTestId("login-expired-banner");
+    expect(screen.getByTestId("login-expired-banner")).toHaveTextContent(
+      "Tu sesión ha caducado. Vuelve a entrar.",
+    );
+    expect(screen.queryByTestId("bottom-tab-bar")).toBeNull();
   });
 });

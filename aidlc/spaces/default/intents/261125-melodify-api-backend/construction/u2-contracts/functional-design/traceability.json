@@ -1,0 +1,28 @@
+{
+  "stage": "functional-design",
+  "unit": "u2-contracts",
+  "upstream_ids": [],
+  "coverage": [],
+  "reverse": [
+    { "id": "BR1.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR1.1, FR1.5, FR2.2 y NFR5" },
+    { "id": "BR1.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR8.1 y NFR10" },
+    { "id": "BR1.3", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR1.1, FR1.5 y NFR1" },
+    { "id": "BR1.4", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR1.2, FR1.3 y NFR1" },
+    { "id": "BR2.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR7.1, NFR1 y NFR7" },
+    { "id": "BR2.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR1.5, FR3.5, FR5.2, FR7.3, NFR1 y NFR8" },
+    { "id": "BR2.3", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de NFR1, NFR8 y NFR9" },
+    { "id": "BR3.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR4.3, FR5.3, FR6.2 y NFR6" },
+    { "id": "BR3.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR4.3, FR4.4 y FR5.3" },
+    { "id": "BR4.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR3.1 y NFR5" },
+    { "id": "BR4.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR3.2, FR3.5 y NFR5" },
+    { "id": "BR4.3", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR3.4, FR5.4, FR6.2 y NFR4" },
+    { "id": "BR5.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR5.2, FR7.3 y NFR5" },
+    { "id": "BR5.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR5.1, FR6.1 y NFR4" },
+    { "id": "BR5.3", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR4.2 y NFR1" },
+    { "id": "BR6.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de NFR5" },
+    { "id": "BR6.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de NFR9" },
+    { "id": "BR6.3", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de NFR4, NFR8 y NFR9" },
+    { "id": "BR7.1", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de FR9.1 y NFR7" },
+    { "id": "BR7.2", "status": "N/A", "target": "U2 no tiene historias asignadas; derivada de NFR1 y NFR10" }
+  ]
+}

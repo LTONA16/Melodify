@@ -1,28 +1,12 @@
 /**
- * El controlador de la hoja de comentarios (U3): el dueño del estado que la
- * cáscara pinta y de las cuatro acciones de `ShellServices.comments`.
+ * El controlador de la hoja de comentarios (U3 + U5): el dueño del estado que
+ * la cáscara pinta y de las acciones de `ShellServices.comments`.
  *
- * Por qué existe: la cáscara no conoce C4 —solo recibe `CommentSheetState`— y la
- * pantalla que abre la hoja no puede ser la dueña de su estado, porque la hoja se
- * monta en la cáscara y sobrevive al cambio de pestaña. Este módulo es la única
- * pieza que lee y escribe comentarios.
- *
- * Decisiones:
- * - **Síncrono, como C4.** `submit` devuelve `boolean` y no una promesa: la
- *   escritura ya terminó cuando responde, y la cáscara usa ese resultado para
- *   pedir «Comentario publicado» sin que el controlador sepa que hay un aviso.
- * - **Sin `getSession()`.** La identidad se toma de `subscribeSession`, que emite
- *   el valor vigente al establecerse: `getSession` es una promesa, y esperarla
- *   obligaría a `submit` a devolver una promesa que el contrato de C2 1.3.0 no
- *   pide. Además, así el controlador se prueba sin resolver nada.
- * - **El estado solo cambia cuando cambia algo.** La cáscara lo lee con
- *   `useSyncExternalStore`, así que devolver un objeto nuevo en cada lectura
- *   volvería a pintar la app sin motivo.
- * - **Un solo objeto cerrado, reutilizado.** Cerrar no deja residuos: la lista, el
- *   error de envío y la opinión se van juntos, y con ellos el borrador que vive en
- *   la pieza (BR14.5).
- * - **No conoce la navegación, ni la pestaña activa, ni el aviso.** Su superficie
- *   es la de `ShellServices.comments`; nada más.
+ * En U5 se conecta al `ContentGateway` asíncrono y al `DraftStore` para enviar
+ * con `idempotencyKey` estable por texto (BR4.2) y conservar el tope del
+ * contrato (`MAX_COMMENT_CHARS = 1000`). Mantiene compatibilidad con el modo
+ * síncrono sobre `ContentStore` para los consumidores que aún no inyectan
+ * gateway.
  */
 import type { AppSession } from "@melodify/app-session";
 import type { CommentSheetState } from "@melodify/app-shell";
@@ -32,28 +16,56 @@ import {
   type ContentResult,
   type ContentStore,
 } from "@melodify/content-store";
+import type { CommentModel } from "@melodify/design-system";
 
+import type { ContentGateway } from "../data/content-gateway";
+import type { DraftStore } from "../data/draft-store";
+import type { AppComment, ResourceSnapshot } from "../data/types";
+import {
+  MAX_COMMENT_CHARS,
+  validateCommentText,
+} from "../data/validators";
 import { toCommentModel } from "./toCommentModel";
 
 /**
- * Desde cuántos caracteres se pinta el contador del comentario. 250 sobre 300
- * avisa cuando queda un sexto de margen, no desde el primer carácter (BR14.5).
+ * Desde cuántos caracteres se pinta el contador del comentario en el respaldo
+ * local (250 sobre 300) y en el contrato remoto (900 sobre 1000).
  */
 export const COMMENT_COUNTER_FROM = 250;
+export const GATEWAY_COMMENT_COUNTER_FROM = MAX_COMMENT_CHARS - 100;
 
-/** Lo que el controlador necesita de C4: leer la lista y escribir un comentario. */
+/** Lo que el controlador necesita de C4 en modo síncrono. */
 export type CommentsContentPort = Pick<
   ContentStore,
   "listComments" | "addComment"
 >;
 
+/** Lo que el controlador necesita de U5 en modo remoto. */
+export type CommentsGatewayPort = Pick<
+  ContentGateway,
+  | "subscribeComments"
+  | "loadComments"
+  | "loadMoreComments"
+  | "createComment"
+>;
+
 /** Lo que el controlador necesita de C3: quién escribe. */
 export type CommentsSessionPort = Pick<AppSession, "subscribeSession">;
 
-export interface CommentsControllerDeps {
-  content: CommentsContentPort;
-  session: CommentsSessionPort;
-}
+export type CommentsControllerDeps =
+  | {
+      content: CommentsContentPort;
+      session: CommentsSessionPort;
+      gateway?: undefined;
+      drafts?: undefined;
+    }
+  | {
+      gateway: CommentsGatewayPort;
+      session: CommentsSessionPort;
+      drafts?: DraftStore;
+      content?: undefined;
+      onSubmitted?: () => void;
+    };
 
 export interface CommentsController {
   /** El estado vigente; cambia de identidad solo cuando cambia algo. */
@@ -63,29 +75,234 @@ export interface CommentsController {
   open(opinionId: string): void;
   close(): void;
   retry(): void;
+  loadMore?(): void;
   submit(text: string): boolean;
 }
 
-function closedState(): CommentSheetState {
+function closedState(maxLength: number, counterFrom: number): CommentSheetState {
   return {
     opinionId: null,
     comments: [],
     status: "empty",
     failed: false,
-    maxLength: MAX_COMMENT_LENGTH,
-    counterFrom: COMMENT_COUNTER_FROM,
+    maxLength,
+    counterFrom,
   };
 }
 
-export function createCommentsController({
-  content,
-  session,
-}: CommentsControllerDeps): CommentsController {
+function appCommentToModel(comment: AppComment): CommentModel {
+  return {
+    commentId: comment.commentId,
+    authorName: comment.author.displayName,
+    authorHandle: comment.author.handle,
+    text: comment.text,
+    createdAt: comment.createdAt,
+  };
+}
+
+function mapGatewaySnapshot(
+  snap: ResourceSnapshot<AppComment>,
+): Pick<CommentSheetState, "status" | "comments"> {
+  if (snap.status === "loading") {
+    return { status: "loading", comments: [] };
+  }
+  if (snap.status === "empty") {
+    return { status: "empty", comments: [] };
+  }
+  if (snap.status === "error") {
+    return { status: "error", comments: [] };
+  }
+  if (snap.status === "offline") {
+    if (snap.fromBackup) {
+      return snap.items.length === 0
+        ? { status: "empty", comments: [] }
+        : { status: "ready", comments: snap.items.map(appCommentToModel) };
+    }
+    return { status: "error", comments: [] };
+  }
+  return {
+    status: snap.items.length === 0 ? "empty" : "ready",
+    comments: snap.items.map(appCommentToModel),
+  };
+}
+
+export function createCommentsController(
+  deps: CommentsControllerDeps,
+): CommentsController {
+  if (deps.gateway !== undefined) {
+    return createGatewayCommentsController(
+      deps.gateway,
+      deps.session,
+      deps.drafts,
+      deps.onSubmitted,
+    );
+  }
+  return createSyncCommentsController(deps.content, deps.session);
+}
+
+function createGatewayCommentsController(
+  gateway: CommentsGatewayPort,
+  session: CommentsSessionPort,
+  drafts?: DraftStore,
+  onSubmitted?: () => void,
+): CommentsController {
   const listeners = new Set<(state: CommentSheetState) => void>();
-  let state = closedState();
-  // Sin sesión resuelta no hay quién escriba. La suscripción de abajo emite el
-  // valor en cuanto existe, y el arranque de la app ya la resolvió antes de
-  // montar la cáscara (F1), así que en el teléfono siempre está puesto.
+  let state = closedState(MAX_COMMENT_CHARS, GATEWAY_COMMENT_COUNTER_FROM);
+  let viewerId: string | null = null;
+  let sessionSignedIn = false;
+  let detachGateway: (() => void) | null = null;
+  let submitting = false;
+
+  function emit(): void {
+    for (const listener of [...listeners]) {
+      listener(state);
+    }
+  }
+
+  function update(patch: Partial<CommentSheetState>): void {
+    state = { ...state, ...patch };
+    emit();
+  }
+
+  function detach(): void {
+    if (detachGateway !== null) {
+      detachGateway();
+      detachGateway = null;
+    }
+  }
+
+  session.subscribeSession((view) => {
+    sessionSignedIn = view.status === "signedIn";
+    viewerId = view.userId ?? view.authorId;
+  });
+
+  return {
+    get state() {
+      return state;
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(state);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    open(opinionId) {
+      detach();
+      submitting = false;
+      state = {
+        ...closedState(MAX_COMMENT_CHARS, GATEWAY_COMMENT_COUNTER_FROM),
+        opinionId,
+        status: "loading",
+      };
+      emit();
+
+      detachGateway = gateway.subscribeComments(opinionId, (snap) => {
+        if (state.opinionId !== opinionId) {
+          return;
+        }
+        const mapped = mapGatewaySnapshot(snap);
+        update({
+          ...mapped,
+          failed: snap.status === "error" ? false : state.failed,
+        });
+      });
+
+      void gateway.loadComments(opinionId);
+    },
+
+    close() {
+      detach();
+      submitting = false;
+      state = closedState(MAX_COMMENT_CHARS, GATEWAY_COMMENT_COUNTER_FROM);
+      emit();
+    },
+
+    retry() {
+      const opinionId = state.opinionId;
+      if (opinionId === null) {
+        return;
+      }
+      update({ status: "loading", failed: false });
+      void gateway.loadComments(opinionId);
+    },
+
+    loadMore() {
+      const opinionId = state.opinionId;
+      if (opinionId === null) {
+        return;
+      }
+      void gateway.loadMoreComments(opinionId);
+    },
+
+    submit(text) {
+      const trimmed = text.trim();
+      const opinionId = state.opinionId;
+
+      if (opinionId === null || trimmed === "" || submitting) {
+        return false;
+      }
+
+      if (!sessionSignedIn || viewerId === null) {
+        update({ failed: true });
+        return false;
+      }
+
+      if (validateCommentText(trimmed) !== null) {
+        update({ failed: true });
+        return false;
+      }
+
+      const idempotencyKey =
+        drafts?.idempotencyKeyFor(viewerId, opinionId, trimmed) ?? undefined;
+
+      if (drafts !== undefined && idempotencyKey !== undefined) {
+        drafts.saveComment({
+          userId: viewerId,
+          opinionId,
+          text: trimmed,
+          idempotencyKey,
+        });
+      }
+
+      submitting = true;
+      void gateway
+        .createComment(opinionId, { text: trimmed, idempotencyKey })
+        .then(
+          (result) => {
+            submitting = false;
+            if (state.opinionId !== opinionId) {
+              return;
+            }
+            if (result.ok) {
+              update({ failed: false, status: "ready" });
+              onSubmitted?.();
+            } else {
+              update({ failed: true });
+            }
+          },
+          () => {
+            submitting = false;
+            if (state.opinionId === opinionId) {
+              update({ failed: true });
+            }
+          },
+        );
+
+      return false;
+    },
+  };
+}
+
+function createSyncCommentsController(
+  content: CommentsContentPort,
+  session: CommentsSessionPort,
+): CommentsController {
+  const listeners = new Set<(state: CommentSheetState) => void>();
+  let state = closedState(MAX_COMMENT_LENGTH, COMMENT_COUNTER_FROM);
   let authorId: string | null = null;
 
   function emit(): void {
@@ -103,8 +320,6 @@ export function createCommentsController({
     const result = content.listComments({ opinionId });
 
     if (!result.ok) {
-      // Leer un comentario falla entero: no se deja media lista de una lectura
-      // anterior que ya no corresponde a esta opinión.
       update({ comments: [], status: "error", failed: false });
       return;
     }
@@ -122,8 +337,6 @@ export function createCommentsController({
     opinionId: string,
     text: string,
   ): ContentResult<CommentView, 201> {
-    // `authorId` se comprobó antes de llamar; el `??` existe para que el tipo no
-    // mienta y para que un fallo de la sesión no escriba en nombre de nadie.
     return content.addComment({ opinionId, authorId: authorId ?? "", text });
   }
 
@@ -146,11 +359,8 @@ export function createCommentsController({
     },
 
     open(opinionId) {
-      // El estado «cargando» se emite aunque la lectura sea síncrona: una lectura
-      // que tarda una promesa en otro almacén no puede llegar a una hoja que
-      // nunca supo que estaba cargando.
       state = {
-        ...closedState(),
+        ...closedState(MAX_COMMENT_LENGTH, COMMENT_COUNTER_FROM),
         opinionId,
         status: "loading",
       };
@@ -159,15 +369,12 @@ export function createCommentsController({
     },
 
     close() {
-      state = closedState();
+      state = closedState(MAX_COMMENT_LENGTH, COMMENT_COUNTER_FROM);
       emit();
     },
 
     retry() {
       const opinionId = state.opinionId;
-
-      // El reintento es de la lista que está a la vista: con la hoja cerrada no
-      // hay nada que releer (y no se abre una hoja por accidente).
       if (opinionId === null) {
         return;
       }
@@ -181,8 +388,6 @@ export function createCommentsController({
       const opinionId = state.opinionId;
 
       if (opinionId === null || trimmed === "" || authorId === null) {
-        // Un envío vacío no es un fallo que merezca «No pudimos enviar tu
-        // comentario»: no se escribe, no se marca `failed` y se dice que no.
         if (opinionId !== null && trimmed !== "" && authorId === null) {
           update({ failed: true });
         }
@@ -192,8 +397,6 @@ export function createCommentsController({
       const result = addComment(opinionId, trimmed);
 
       if (!result.ok) {
-        // La lista leída no se toca: lo que falló fue la escritura, no la lectura
-        // (BR14.5). La hoja conserva el texto porque el borrador es suyo.
         update({ failed: true });
         return false;
       }

@@ -1,5 +1,6 @@
 import {
   createAppSession,
+  type SessionAuthPort,
   type SessionLogger,
   type SessionView,
 } from "../app-session";
@@ -327,6 +328,347 @@ describe("subscribeSession", () => {
     expect(listener).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledWith(
       expect.objectContaining({ status: "signedOut" }),
+    );
+  });
+});
+
+/**
+ * El modo real: con un puerto de transporte inyectado, la sesión guarda el par
+ * de tokens, entra contra el servicio y renueva con coalescencia (BR1.1–BR1.4).
+ * Ninguna prueba toca la red: el puerto es un doble (TS-10).
+ */
+const TOKEN_RECORD = {
+  userId: "u1",
+  handle: "merce",
+  displayName: "Merce",
+  accessToken: "access-1",
+  refreshToken: "refresh-1",
+  startedAt: "2026-12-01T09:00:00.000Z",
+};
+
+const REAL_USER = { id: "u1", handle: "merce", displayName: "Merce" };
+
+function createTransport(overrides: {
+  login?: jest.Mock;
+  refresh?: jest.Mock;
+  logout?: jest.Mock;
+} = {}) {
+  return {
+    login:
+      overrides.login ??
+      jest.fn(async () => ({
+        ok: true as const,
+        user: REAL_USER,
+        tokens: { accessToken: "access-1", refreshToken: "refresh-1" },
+      })),
+    refresh:
+      overrides.refresh ??
+      jest.fn(async () => ({
+        ok: true as const,
+        tokens: { accessToken: "access-2", refreshToken: "refresh-2" },
+      })),
+    logout: overrides.logout ?? jest.fn(async () => {}),
+  } satisfies SessionAuthPort;
+}
+
+function seedTokenSession() {
+  return createMemoryStore({
+    [SESSION_STORAGE_KEY]: JSON.stringify(TOKEN_RECORD),
+  });
+}
+
+describe("modo real: entrar", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("entra contra el servicio y guarda el par de tokens", async () => {
+    const store = createMemoryStore();
+    const transport = createTransport();
+    const session = createAppSession({ store, transport });
+
+    const result = await session.signIn({
+      handle: "merce",
+      password: "secreto ",
+    });
+
+    expect(result).toMatchObject({
+      code: 200,
+      session: {
+        status: "signedIn",
+        userId: "u1",
+        handle: "merce",
+        displayName: "Merce",
+      },
+    });
+    expect(transport.login).toHaveBeenCalledWith({
+      handle: "merce",
+      // La contraseña no se recorta: un espacio puede ser parte de ella.
+      password: "secreto ",
+    });
+    expect(store.values.get(SESSION_STORAGE_KEY)).toBe(
+      JSON.stringify(TOKEN_RECORD),
+    );
+    expect(session.getAccessToken()).toBe("access-1");
+  });
+
+  it("responde 401 sin escribir nada cuando las credenciales no valen", async () => {
+    const store = createMemoryStore();
+    const transport = createTransport({
+      login: jest.fn(async () => ({ ok: false as const, kind: "invalid" as const })),
+    });
+    const session = createAppSession({ store, transport });
+
+    await expect(
+      session.signIn({ handle: "merce", password: "mala" }),
+    ).resolves.toEqual({ code: 401 });
+    expect(store.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("responde 503 cuando el servicio no responde", async () => {
+    const transport = createTransport({
+      login: jest.fn(async () => ({
+        ok: false as const,
+        kind: "unreachable" as const,
+      })),
+    });
+    const session = createAppSession({
+      store: createMemoryStore(),
+      transport,
+    });
+
+    await expect(
+      session.signIn({ handle: "merce", password: "secreto" }),
+    ).resolves.toEqual({ code: 503 });
+  });
+
+  it("responde 422 con el campo cuando el servicio rechaza un dato", async () => {
+    const transport = createTransport({
+      login: jest.fn(async () => ({
+        ok: false as const,
+        kind: "failure" as const,
+        message: "El handle no es válido.",
+        field: "handle",
+      })),
+    });
+    const session = createAppSession({
+      store: createMemoryStore(),
+      transport,
+    });
+
+    await expect(
+      session.signIn({ handle: "m", password: "secreto" }),
+    ).resolves.toEqual({
+      code: 422,
+      message: "El handle no es válido.",
+      field: "handle",
+    });
+  });
+});
+
+describe("modo real: arranque", () => {
+  it("lee el registro con tokens sin llamar al servicio", async () => {
+    const transport = createTransport();
+    const session = createAppSession({
+      store: seedTokenSession(),
+      transport,
+    });
+
+    await expect(session.getSession()).resolves.toEqual({
+      code: 200,
+      session: {
+        status: "signedIn",
+        authorId: "u1",
+        remembered: true,
+        userId: "u1",
+        handle: "merce",
+        displayName: "Merce",
+      },
+    });
+    expect(transport.login).not.toHaveBeenCalled();
+    expect(transport.refresh).not.toHaveBeenCalled();
+  });
+
+  it("publica checking antes del estado resuelto", async () => {
+    const session = createAppSession({
+      store: seedTokenSession(),
+      transport: createTransport(),
+    });
+    const seen: string[] = [];
+
+    session.subscribeSession((view) => seen.push(view.status));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(seen).toEqual(["checking", "signedIn"]);
+  });
+
+  it("sigue leyendo el registro de demostración de una instalación anterior", async () => {
+    const session = createAppSession({
+      store: createMemoryStore({
+        [SESSION_STORAGE_KEY]: JSON.stringify(VALID_RECORD),
+      }),
+      transport: createTransport(),
+    });
+
+    await expect(session.getSession()).resolves.toMatchObject({
+      code: 200,
+      session: { status: "signedIn", authorId: "demo" },
+    });
+  });
+
+  it("setOffline marca la sesión sin borrar los tokens", async () => {
+    const session = createAppSession({
+      store: seedTokenSession(),
+      transport: createTransport(),
+    });
+    await session.getSession();
+
+    session.setOffline(true);
+
+    expect(session.getAccessToken()).toBe("access-1");
+    const listener = jest.fn();
+    session.subscribeSession(listener);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "signedIn", offline: true }),
+    );
+  });
+});
+
+describe("modo real: renovación", () => {
+  it("coalesce tres peticiones simultáneas en un solo refresh", async () => {
+    const transport = createTransport();
+    const store = seedTokenSession();
+    const session = createAppSession({ store, transport });
+    await session.getSession();
+
+    const [a, b, c] = await Promise.all([
+      session.refreshOnce(),
+      session.refreshOnce(),
+      session.refreshOnce(),
+    ]);
+
+    expect(transport.refresh).toHaveBeenCalledTimes(1);
+    expect(transport.refresh).toHaveBeenCalledWith({
+      refreshToken: "refresh-1",
+    });
+    expect(a).toEqual({
+      kind: "refreshed",
+      accessToken: "access-2",
+      refreshToken: "refresh-2",
+    });
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+    expect(session.getAccessToken()).toBe("access-2");
+    expect(store.values.get(SESSION_STORAGE_KEY)).toContain("refresh-2");
+  });
+
+  it("un refresh rechazado caduca la sesión y limpia el almacenamiento", async () => {
+    const transport = createTransport({
+      refresh: jest.fn(async () => ({
+        ok: false as const,
+        kind: "expired" as const,
+      })),
+    });
+    const store = seedTokenSession();
+    const session = createAppSession({ store, transport });
+    await session.getSession();
+
+    await expect(session.refreshOnce()).resolves.toEqual({ kind: "expired" });
+
+    expect(store.values.has(SESSION_STORAGE_KEY)).toBe(false);
+    expect(session.getAccessToken()).toBeNull();
+    const listener = jest.fn();
+    session.subscribeSession(listener);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "expired",
+        handle: "merce",
+      }),
+    );
+  });
+
+  it("un refresh sin respuesta conserva los tokens y la sesión", async () => {
+    const transport = createTransport({
+      refresh: jest.fn(async () => ({
+        ok: false as const,
+        kind: "unreachable" as const,
+      })),
+    });
+    const store = seedTokenSession();
+    const session = createAppSession({ store, transport });
+    await session.getSession();
+
+    await expect(session.refreshOnce()).resolves.toEqual({
+      kind: "unreachable",
+    });
+
+    expect(session.getAccessToken()).toBe("access-1");
+    expect(store.values.has(SESSION_STORAGE_KEY)).toBe(true);
+  });
+
+  it("sin sesión real no hay nada que renovar", async () => {
+    const session = createAppSession({ store: createMemoryStore() });
+
+    await expect(session.refreshOnce()).resolves.toEqual({ kind: "expired" });
+  });
+});
+
+describe("modo real: salir e identidad", () => {
+  it("revoca el refresh token y borra la sesión", async () => {
+    const transport = createTransport();
+    const store = seedTokenSession();
+    const session = createAppSession({ store, transport });
+    await session.getSession();
+
+    await expect(session.signOut()).resolves.toEqual({ code: 204 });
+
+    expect(transport.logout).toHaveBeenCalledWith({
+      refreshToken: "refresh-1",
+    });
+    expect(store.values.has(SESSION_STORAGE_KEY)).toBe(false);
+    expect(session.getAccessToken()).toBeNull();
+  });
+
+  it("cierra la sesión local aunque la revocación falle", async () => {
+    const transport = createTransport({
+      logout: jest.fn(async () => {
+        throw new Error("sin red");
+      }),
+    });
+    const logger = createLogger();
+    const store = seedTokenSession();
+    const session = createAppSession({ store, transport, logger });
+    await session.getSession();
+
+    await expect(session.signOut()).resolves.toEqual({ code: 204 });
+
+    expect(store.values.has(SESSION_STORAGE_KEY)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "SESSION_LOGOUT_FAILED",
+      expect.any(String),
+    );
+  });
+
+  it("updateIdentity publica y persiste el nombre nuevo", async () => {
+    const store = seedTokenSession();
+    const session = createAppSession({
+      store,
+      transport: createTransport(),
+    });
+    await session.getSession();
+
+    await session.updateIdentity({ displayName: "Merce G." });
+
+    expect(store.values.get(SESSION_STORAGE_KEY)).toContain("Merce G.");
+    const listener = jest.fn();
+    session.subscribeSession(listener);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ displayName: "Merce G." }),
     );
   });
 });
