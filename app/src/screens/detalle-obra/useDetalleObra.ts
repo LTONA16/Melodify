@@ -1,21 +1,7 @@
 /**
- * Los datos del detalle de obra (BR8.1–BR8.8, NFR8.5): la identidad de la obra, sus
- * opiniones repartidas entre la propia y las ajenas, la media redondeada, el recuento
- * y la portada que decide C5.
- *
- * Por qué se suscribe a C4 en lugar de leer una vez: editar la opinión propia (U3) o
- * cualquier escritura futura tienen que verse aquí sin volver a montar la pantalla
- * (BR4.7). La primera emisión llega de forma síncrona, así que el paso de carga a
- * contenido no necesita temporizadores.
- *
- * La media se calcula sobre las valoraciones de las opiniones de la obra y se redondea
- * `.5` hacia arriba, como el resto de la app; el recuento sale de C5
- * (`countOpinions`), que es el que C4 cuenta en el instante de la llamada y no un
- * número guardado (BR5.4).
- *
- * `online` forma parte de la clave de la portada porque la decisión de C5 depende de
- * la red (BR5.3): cuando cambia la conexión hay que volver a preguntar aunque el
- * catálogo no haya cambiado.
+ * Los datos del detalle de obra (BR8.1–BR8.8, BR3.2–BR3.5, BR6.3, BR6.6):
+ * soporta lectura paginada remota vía `ContentGateway` (`GET /works/:type/:externalId/opinions`)
+ * con `externalId` opaco, además del almacén local `ContentStore`.
  */
 import type { Catalog, CoverDecision, WorkView } from "@melodify/catalog";
 import type { ContentStore, OpinionView } from "@melodify/content-store";
@@ -23,51 +9,74 @@ import type { OpinionCardModel } from "@melodify/design-system";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { logger, type AppLogger } from "../../bootstrap/logger";
-import { toOpinionCardModel } from "../../state/opinionCardModel";
+import type { ContentGateway } from "../../data/content-gateway";
+import type {
+  AppOpinion,
+  ResourceSnapshot,
+  ResourceStatus,
+  WorkTypeName,
+} from "../../data/types";
+import {
+  appOpinionToCardModel,
+  toOpinionCardModel,
+} from "../../state/opinionCardModel";
 import { averageRating } from "../../state/ratings";
 import { useCatalog } from "../../state/useCatalog";
 import type { ContentStatus } from "../../state/useContent";
 
-/**
- * La obra que esta pantalla conoce. Es la vista completa de C5 —no solo título y
- * artista— para conservar `workKind` y poder entregar `data` a Crear sin inventar
- * campos (BR8.3, BR20.9).
- */
 export interface DetalleObraWork {
   workId: string;
   title: string;
   artist: string;
-  /** Se conserva para que Crear sepa si la obra es canción o álbum (BR20.9). */
   workKind?: WorkView["workKind"];
 }
 
 export interface DetalleObraState {
   status: ContentStatus;
-  /** La identidad, o `null` si ni siquiera la obra se pudo resolver (BR8.8). */
   work: DetalleObraWork | null;
-  /** La vista completa resuelta, para entregarla como `data` a Crear (BR8.3). */
   workView: WorkView | null;
-  /** La opinión de quien mira, si existe: va primero y en estado `own` (BR8.4). */
   own: OpinionCardModel | null;
   others: OpinionCardModel[];
-  /** Las opiniones de C4 tal cual, para resolver sus acciones con la identidad. */
   ownView: OpinionView | null;
   otherViews: OpinionView[];
-  /** Media de las valoraciones ya redondeada al entero; 0 sin opiniones. */
   average: number;
   opinionCount: number;
   cover: CoverDecision;
   retry: () => void;
 }
 
+export interface GatewayDetalleObraState {
+  status: ResourceStatus;
+  work: DetalleObraWork | null;
+  workView: WorkView | null;
+  own: OpinionCardModel | null;
+  others: OpinionCardModel[];
+  ownView: AppOpinion | null;
+  otherViews: AppOpinion[];
+  average: number;
+  opinionCount: number;
+  cursor: string | null;
+  loadMoreError: string | null;
+  cover: CoverDecision;
+  retry: () => void;
+  loadMore: () => void;
+}
+
 interface Snapshot {
-  /** A qué obra y a quién mira corresponde esta foto; si no coincide, está vieja. */
   key: string;
   status: ContentStatus;
   work: WorkView | null;
   opinions: OpinionView[];
   opinionCount: number;
 }
+
+const GATEWAY_LOADING: ResourceSnapshot<AppOpinion> = {
+  status: "loading",
+  items: [],
+  cursor: null,
+  error: null,
+  fromBackup: false,
+};
 
 function keyOf(
   workId: string,
@@ -84,6 +93,152 @@ function loadingSnapshot(key: string): Snapshot {
     work: null,
     opinions: [],
     opinionCount: 0,
+  };
+}
+
+function workTypeFromData(data?: WorkView): WorkTypeName {
+  if (data?.workKind === "album") {
+    return "album";
+  }
+  return "cancion";
+}
+
+export function useGatewayDetalleObra(
+  workId: string,
+  viewerId: string | null,
+  gateway: ContentGateway,
+  catalog: Catalog,
+  online: boolean,
+  data?: WorkView,
+): GatewayDetalleObraState {
+  const workType = workTypeFromData(data);
+  const workRef = useMemo(
+    () => ({ type: workType, externalId: workId }),
+    [workType, workId],
+  );
+  const [snapshot, setSnapshot] = useState<ResourceSnapshot<AppOpinion>>(() =>
+    gateway.getWorkSnapshot(workRef),
+  );
+  const catalogVersion = useCatalog(catalog);
+
+  useEffect(() => {
+    if (viewerId === null) {
+      return undefined;
+    }
+
+    const unsubscribe = gateway.subscribeWork(workRef, setSnapshot);
+    void gateway.loadWorkOpinions(workRef);
+    return unsubscribe;
+  }, [viewerId, gateway, workRef]);
+
+  const currentSnapshot = viewerId === null ? GATEWAY_LOADING : snapshot;
+
+  const cover = useMemo(
+    () => catalog.coverFor(workId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, workId, catalogVersion, online],
+  );
+
+  const resolvedWork = useMemo<DetalleObraWork | null>(() => {
+    const first = currentSnapshot.items[0];
+    if (first !== undefined) {
+      return {
+        workId: first.workId,
+        title: first.workTitle,
+        artist: first.workArtist,
+        workKind: first.workType === "album" ? "album" : "track",
+      };
+    }
+    if (data?.workId === workId) {
+      return {
+        workId: data.workId,
+        title: data.title,
+        artist: data.artist,
+        workKind: data.workKind,
+      };
+    }
+    const found = catalog.getWork(workId);
+    if (found.ok) {
+      return {
+        workId: found.value.workId,
+        title: found.value.title,
+        artist: found.value.artist,
+        workKind: found.value.workKind,
+      };
+    }
+    return null;
+  }, [currentSnapshot.items, data, workId, catalog]);
+
+  const workView = useMemo<WorkView | null>(() => {
+    if (resolvedWork === null) {
+      return null;
+    }
+    return {
+      workId: resolvedWork.workId,
+      title: resolvedWork.title,
+      artist: resolvedWork.artist,
+      coverUrl: cover.kind === "url" ? cover.value : null,
+      origin: data?.origin ?? "sample",
+      workKind: resolvedWork.workKind,
+    };
+  }, [resolvedWork, cover, data]);
+
+  const { own, others, ownView, otherViews } = useMemo(() => {
+    const ownCards: OpinionCardModel[] = [];
+    const otherCards: OpinionCardModel[] = [];
+    const ownViews: AppOpinion[] = [];
+    const otherViewsList: AppOpinion[] = [];
+
+    for (const opinion of currentSnapshot.items) {
+      const card = appOpinionToCardModel({ opinion, cover });
+      if (opinion.isOwn) {
+        ownCards.push(card);
+        ownViews.push(opinion);
+      } else {
+        otherCards.push(card);
+        otherViewsList.push(opinion);
+      }
+    }
+
+    return {
+      own: ownCards[0] ?? null,
+      others: otherCards,
+      ownView: ownViews[0] ?? null,
+      otherViews: otherViewsList,
+    };
+  }, [currentSnapshot.items, cover]);
+
+  const average = useMemo(
+    () => averageRating(currentSnapshot.items.map((item) => item.rating)),
+    [currentSnapshot.items],
+  );
+
+  const retry = useCallback(() => {
+    void gateway.loadWorkOpinions(workRef);
+  }, [gateway, workRef]);
+
+  const loadMore = useCallback(() => {
+    void gateway.loadMoreWorkOpinions(workRef);
+  }, [gateway, workRef]);
+
+  return {
+    status: currentSnapshot.status,
+    work: resolvedWork,
+    workView,
+    own,
+    others,
+    ownView,
+    otherViews,
+    average,
+    opinionCount: currentSnapshot.items.length,
+    cursor: currentSnapshot.cursor,
+    loadMoreError:
+      currentSnapshot.items.length > 0
+        ? (currentSnapshot.error?.message ?? null)
+        : null,
+    cover,
+    retry,
+    loadMore,
   };
 }
 
@@ -105,26 +260,31 @@ export function useDetalleObra(
 
   useEffect(() => {
     if (viewerId === null) {
-      // Sin identidad no se lee: C4 respondería `422` y el error sería una mentira,
-      // porque lo que falta es la sesión (BR4.6). La foto vieja de otra identidad no
-      // se pinta porque la clave ya no coincide.
       return undefined;
     }
 
     let active = true;
     let unsubscribe: (() => void) | null = null;
 
-    const fail = (code: "CONTENT_READ_FAILED" | "CONTENT_SUBSCRIBE_FAILED", message: string, work: WorkView | null): void => {
+    const fail = (
+      code: "CONTENT_READ_FAILED" | "CONTENT_SUBSCRIBE_FAILED",
+      message: string,
+      work: WorkView | null,
+    ): void => {
       log.error(code, message);
       if (active) {
-        setSnapshot({ key, status: "error", work, opinions: [], opinionCount: 0 });
+        setSnapshot({
+          key,
+          status: "error",
+          work,
+          opinions: [],
+          opinionCount: 0,
+        });
       }
     };
 
     const apply = (): void => {
       const work = catalog.getWork(workId);
-      // Prioridad del catálogo y respaldo en lo que trajo la navegación
-      // (BR8.1, BR16.5): si C5 no conoce la obra, la vista de la ruta todavía sirve.
       const fallback = data?.workId === workId ? data : null;
       const source = work.ok ? work.value : fallback;
 
@@ -141,7 +301,6 @@ export function useDetalleObra(
       const opinions = content.listOpinions({ workId, viewerId });
 
       if (!opinions.ok) {
-        // BR8.8: si la identidad ya se puede pintar, se queda sobre el error.
         fail("CONTENT_READ_FAILED", opinions.message, identity);
         return;
       }
@@ -179,15 +338,10 @@ export function useDetalleObra(
     };
   }, [key, workId, viewerId, content, catalog, log, data]);
 
-  // Si la foto no es de esta obra y esta identidad, se pinta carga: es lo que evita
-  // enseñar las opiniones de la obra anterior durante un fotograma.
   const current = snapshot.key === key ? snapshot : loadingSnapshot(key);
 
   const cover = useMemo(
     () => catalog.coverFor(workId),
-    // `catalogVersion` y `online` son la clave de la decisión de portada, no una
-    // lectura: C5 recalcula con la red y avisa por `subscribe`, y sin las dos en la
-    // clave la portada se quedaría con la decisión anterior (BR5.3, NFR8.5).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [catalog, workId, catalogVersion, online],
   );
@@ -209,8 +363,6 @@ export function useDetalleObra(
       }
     }
 
-    // Solo puede haber una propia por obra (BR4.3); si hubiera más, la primera es la
-    // que esta pantalla destaca.
     return {
       own: own[0] ?? null,
       others,
@@ -219,8 +371,6 @@ export function useDetalleObra(
     };
   }, [current.opinions, cover]);
 
-  // Un solo redondeo para toda la app: el de `state/ratings.ts`, que el detalle de
-  // opinión también usa. Dos copias del mismo redondeo acaban discrepando en el borde.
   const average = useMemo(
     () => averageRating(current.opinions.map((opinion) => opinion.rating)),
     [current.opinions],

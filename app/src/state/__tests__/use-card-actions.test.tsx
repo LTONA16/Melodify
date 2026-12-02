@@ -23,10 +23,13 @@ import type {
 import { act, renderHook } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 
+import { OFFLINE_WRITE_BLOCKED_MESSAGE } from "../../data/content-gateway";
+import type { AppOpinion } from "../../data/types";
 import {
   FOLLOW_FAILED_MESSAGE,
   LIKE_FAILED_MESSAGE,
   useCardActions,
+  useGatewayCardActions,
 } from "../useCardActions";
 
 const VIEWER = "demo";
@@ -311,5 +314,137 @@ describe("useCardActions — opinión propia y comentarios", () => {
     const actions = harness.actionsFor(opinionFixture());
 
     expect(actions).toEqual({});
+  });
+});
+
+describe("useGatewayCardActions — u5-app-adapter", () => {
+  function appOpinion(overrides: Partial<AppOpinion> = {}): AppOpinion {
+    return {
+      opinionId: "op-g-1",
+      workId: "w-1",
+      workTitle: "Obra",
+      workArtist: "Artista",
+      workType: "cancion",
+      author: {
+        authorId: AUTHOR,
+        displayName: "Ana",
+        handle: "ana",
+        followedByMe: false,
+      },
+      text: "Texto",
+      rating: 4.5,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      likeCount: 1,
+      commentCount: 0,
+      likedByMe: false,
+      isOwn: false,
+      ...overrides,
+    };
+  }
+
+  it("ejecuta me gusta, seguir, comentar y editar, y bloquea cuando no hay disponibilidad", async () => {
+    const showSnackbar = jest.fn();
+    const openEdit = jest.fn();
+    const openComments = jest.fn();
+    let writable = true;
+    const toggleLike = jest.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      value: { opinionId: "op-g-1", likeCount: 2, likedByMe: true },
+    }));
+    const toggleFollow = jest.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      value: {
+        authorId: AUTHOR,
+        followedByMe: true,
+        followerCount: 10,
+        viewerFollowingCount: 3,
+      },
+    }));
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <GlobalServicesContext.Provider
+        value={{
+          showSnackbar,
+          setHeader: jest.fn(),
+          openWorkDetail: jest.fn(),
+          openOpinionDetail: jest.fn(),
+          openCreate: jest.fn(),
+          openEdit,
+          closeCreate: jest.fn(),
+          goToTab: jest.fn(),
+        }}
+      >
+        <ShellServicesContext.Provider
+          value={{
+            network: { online: true, subscribe: () => () => undefined },
+            spotify: {
+              status: "disconnected",
+              subscribe: () => () => undefined,
+              connect: jest.fn(),
+              disconnect: jest.fn(),
+              retry: jest.fn(),
+            },
+            comments: {
+              state: {
+                opinionId: null,
+                comments: [],
+                status: "empty",
+                failed: false,
+                maxLength: 1000,
+                counterFrom: 900,
+              },
+              subscribe: () => () => undefined,
+              open: openComments,
+              close: jest.fn(),
+              retry: jest.fn(),
+              submit: jest.fn(() => false),
+            },
+          }}
+        >
+          {children}
+        </ShellServicesContext.Provider>
+      </GlobalServicesContext.Provider>
+    );
+
+    const { result, rerender } = renderHook(
+      ({ viewer }: { viewer: string | null }) =>
+        useGatewayCardActions(
+          { toggleLike, toggleFollow },
+          viewer,
+          { isWritable: () => writable },
+        ),
+      { wrapper, initialProps: { viewer: null as string | null } },
+    );
+
+    expect(result.current(appOpinion())).toEqual({});
+
+    rerender({ viewer: VIEWER });
+    const ownActions = result.current(appOpinion({ isOwn: true }));
+    expect(ownActions.onLike).toBeUndefined();
+    ownActions.onComment?.();
+    ownActions.onEdit?.();
+    expect(openComments).toHaveBeenCalledWith("op-g-1");
+    expect(openEdit).toHaveBeenCalledWith({ opinionId: "op-g-1" });
+
+    const otherActions = result.current(appOpinion());
+    await act(async () => {
+      otherActions.onLike?.();
+      otherActions.onFollow?.();
+    });
+    expect(toggleLike).toHaveBeenCalledWith("op-g-1", true);
+    expect(toggleFollow).toHaveBeenCalledWith("ana", true);
+    expect(showSnackbar).toHaveBeenCalledWith({ message: "Ahora sigues a @ana" });
+
+    writable = false;
+    act(() => {
+      otherActions.onLike?.();
+      otherActions.onFollow?.();
+    });
+    expect(showSnackbar).toHaveBeenCalledWith({
+      message: OFFLINE_WRITE_BLOCKED_MESSAGE,
+    });
   });
 });

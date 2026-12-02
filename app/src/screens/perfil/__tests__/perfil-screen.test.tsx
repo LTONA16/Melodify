@@ -13,6 +13,8 @@ import { createContentStore, type ContentStore } from "@melodify/content-store";
 import { ThemeProvider } from "@melodify/design-system";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { PerfilScreen } from "../PerfilScreen";
 import { usePerfil } from "../usePerfil";
 
@@ -491,5 +493,496 @@ describe("usePerfil", () => {
 
     expect(result.current.status).toBe("ready");
     expect(result.current.author?.displayName).toBe("Usuario demo");
+  });
+});
+
+describe("PerfilScreen — u5-app-adapter (ProfileEditorModal, ConfirmDeleteDialog y perfil ajeno)", () => {
+  it("pinta perfil propio sin «Mis opiniones», edita perfil vía PATCH /users/me y borra cuenta con aviso de 30 días", async () => {
+
+    let currentName = "Usuario Real";
+    const deletedCalls: string[] = [];
+    const api = {
+      async request<T>(req: { method: string; path: string; body?: unknown }) {
+        if (req.method === "GET" && req.path === "/me") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              id: DEMO,
+              handle: "demo",
+              displayName: currentName,
+              bio: "Bio inicial",
+              avatarUrl: null,
+              createdAt: NOW,
+            } as T,
+          };
+        }
+        if (req.method === "GET" && req.path === "/users/demo") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              authorId: DEMO,
+              displayName: currentName,
+              handle: "demo",
+              followedByMe: false,
+              opinionCount: 7,
+              followingCount: 3,
+            } as T,
+          };
+        }
+        if (req.method === "PATCH" && req.path === "/users/me") {
+          const patch = req.body as { displayName?: string };
+          currentName = patch.displayName ?? currentName;
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              id: DEMO,
+              handle: "demo",
+              displayName: currentName,
+              bio: "Bio inicial",
+              avatarUrl: null,
+              createdAt: NOW,
+            } as T,
+          };
+        }
+        if (req.method === "DELETE" && req.path === "/users/me") {
+          deletedCalls.push(req.path);
+          return { ok: true as const, status: 204, value: undefined as T };
+        }
+        return {
+          ok: false as const,
+          kind: "notFound" as const,
+          status: 404,
+          message: "No.",
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const gateway = createContentGateway({ api, availability });
+    const signOut = jest.fn(async () => ({ code: 204 as const }));
+    const session: AppSession = {
+      getSession: jest.fn(async () => ({
+        code: 200 as const,
+        session: {
+          status: "signedIn" as const,
+          authorId: DEMO,
+          userId: DEMO,
+          handle: "demo",
+          displayName: "Usuario Real",
+          remembered: true,
+        },
+      })),
+      signIn: jest.fn(),
+      signOut,
+      subscribeSession: jest.fn((listener) => {
+        listener({
+          status: "signedIn",
+          authorId: DEMO,
+          userId: DEMO,
+          handle: "demo",
+          displayName: "Usuario Real",
+          remembered: true,
+        });
+        return () => undefined;
+      }),
+    };
+
+    const net = networkDouble(true);
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "disconnected",
+        subscribe: (l) => {
+          l("disconnected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+
+    const view = render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <PerfilScreen
+              session={session}
+              gateway={gateway}
+              availability={availability}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await view.findByTestId("perfil-edit-button");
+    expect(view.queryByText("Mis opiniones")).toBeNull();
+    expect(view.getByTestId("perfil-counters")).toHaveTextContent(
+      "7 opiniones · 3 siguiendo",
+    );
+
+    fireEvent.press(view.getByText("Editar perfil"));
+    await view.findByTestId("profile-editor-modal");
+    fireEvent.changeText(
+      view.getByTestId("profile-editor-display-name"),
+      "Nuevo Nombre",
+    );
+
+    await act(async () => {
+      fireEvent.press(view.getByTestId("profile-editor-save"));
+    });
+
+    await view.findByText("Nuevo Nombre");
+
+    // Probar validaciones de ProfileEditorModal (displayName, bio y avatarUrl) + cancelar.
+    fireEvent.press(view.getByText("Editar perfil"));
+    await view.findByTestId("profile-editor-modal");
+    fireEvent.changeText(view.getByTestId("profile-editor-display-name"), "   ");
+    fireEvent.press(view.getByTestId("profile-editor-save"));
+    expect(
+      view.getByTestId("profile-editor-display-name-error"),
+    ).toHaveTextContent("Escribe un nombre visible de hasta 40 caracteres.");
+
+    fireEvent.changeText(view.getByTestId("profile-editor-display-name"), "Nuevo Nombre");
+    fireEvent.changeText(view.getByTestId("profile-editor-bio"), "a".repeat(301));
+    fireEvent.press(view.getByTestId("profile-editor-save"));
+    expect(view.getByTestId("profile-editor-bio-error")).toHaveTextContent(
+      "La biografía debe tener entre 1 y 300 caracteres.",
+    );
+
+    fireEvent.changeText(view.getByTestId("profile-editor-bio"), "Bio inicial");
+    fireEvent.changeText(view.getByTestId("profile-editor-avatar-url"), "ftp://bad");
+    fireEvent.press(view.getByTestId("profile-editor-save"));
+    expect(
+      view.getByTestId("profile-editor-avatar-url-error"),
+    ).toHaveTextContent("La dirección de la imagen no es válida.");
+
+    fireEvent.press(view.getByTestId("profile-editor-cancel"));
+    expect(view.queryByTestId("profile-editor-modal")).toBeNull();
+
+    // Spotify y cerrar sesión.
+    fireEvent.press(view.getByText("Conectar con Spotify"));
+    expect(shell.spotify.connect).toHaveBeenCalledTimes(1);
+    fireEvent.press(view.getByTestId("perfil-sign-out"));
+    expect(signOut).toHaveBeenCalledTimes(1);
+
+    // Abrir y cancelar diálogo de borrado, luego confirmar borrado.
+    fireEvent.press(view.getByTestId("perfil-delete-account"));
+    await view.findByTestId("confirm-delete-dialog");
+    expect(view.getByTestId("confirm-delete-notice")).toHaveTextContent(
+      /30 días/,
+    );
+    fireEvent.press(view.getByTestId("confirm-delete-cancel"));
+    expect(view.queryByTestId("confirm-delete-dialog")).toBeNull();
+
+    fireEvent.press(view.getByTestId("perfil-delete-account"));
+    await view.findByTestId("confirm-delete-dialog");
+
+    await act(async () => {
+      fireEvent.press(view.getByTestId("confirm-delete-confirm"));
+    });
+
+    expect(deletedCalls).toEqual(["/users/me"]);
+    expect(signOut).toHaveBeenCalledTimes(2);
+  });
+
+  it("en perfil ajeno muestra Seguir y oculta controles de edición y borrado", async () => {
+
+    const api = {
+      async request<T>(req: { method: string; path: string }) {
+        if (req.method === "GET" && req.path === "/users/ana") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              authorId: "u-ana",
+              displayName: "Ana Ríos",
+              handle: "ana",
+              followedByMe: false,
+              opinionCount: 2,
+              followingCount: 5,
+            } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            authorId: "u-ana",
+            followedByMe: true,
+            followerCount: 10,
+            viewerFollowingCount: 4,
+          } as T,
+        };
+      },
+    };
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const gateway = createContentGateway({ api, availability });
+    const session = signedInSession();
+    const net = networkDouble(true);
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "disconnected",
+        subscribe: () => () => undefined,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+
+    const view = render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <PerfilScreen
+              session={session}
+              gateway={gateway}
+              availability={availability}
+              targetHandle="ana"
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await view.findByTestId("perfil-follow-toggle");
+    expect(view.queryByTestId("perfil-edit-button")).toBeNull();
+    expect(view.queryByTestId("perfil-delete-account")).toBeNull();
+    expect(view.queryByTestId("perfil-sign-out")).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(view.getByTestId("perfil-follow-toggle"));
+    });
+    expect(view.getByTestId("perfil-follow-toggle")).toHaveTextContent(
+      "Siguiendo",
+    );
+  });
+
+  it("usa sessionController para salir/borrar, desconecta Spotify y bloquea en offline", async () => {
+    const api = {
+      async request<T>(req: { path: string }) {
+        if (req.path === "/me") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              id: DEMO,
+              handle: "demo",
+              displayName: "Demo",
+              bio: null,
+              avatarUrl: null,
+              createdAt: NOW,
+            } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            authorId: DEMO,
+            displayName: "Demo",
+            handle: "demo",
+            followedByMe: false,
+            opinionCount: 0,
+            followingCount: 0,
+          } as T,
+        };
+      },
+    };
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const gateway = createContentGateway({ api, availability });
+    const sessionController = {
+      start: jest.fn(),
+      signIn: jest.fn(),
+      signOut: jest.fn(async () => undefined),
+      updateProfile: jest.fn(),
+      deleteAccount: jest.fn(async () => ({
+        ok: true as const,
+        status: 204,
+        value: undefined,
+      })),
+    };
+    const session: AppSession = {
+      getSession: jest.fn(async () => ({
+        code: 200 as const,
+        session: {
+          status: "signedIn" as const,
+          authorId: DEMO,
+          userId: DEMO,
+          handle: "demo",
+          displayName: "Demo",
+          remembered: true,
+        },
+      })),
+      signIn: jest.fn(),
+      signOut: jest.fn(),
+      subscribeSession: jest.fn((listener) => {
+        listener({
+          status: "signedIn",
+          authorId: DEMO,
+          userId: DEMO,
+          handle: "demo",
+          displayName: "Demo",
+          remembered: true,
+        });
+        return () => undefined;
+      }),
+    };
+    const net = networkDouble(true);
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "connected",
+        subscribe: (l) => {
+          l("connected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+
+    const view = render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <PerfilScreen
+              session={session}
+              gateway={gateway}
+              availability={availability}
+              sessionController={sessionController}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await view.findByTestId("perfil-sign-out");
+    fireEvent.press(view.getByText("Desconectar"));
+    expect(shell.spotify.disconnect).toHaveBeenCalledTimes(1);
+    expect(global.showSnackbar).toHaveBeenCalledWith({
+      message: "Spotify desconectado",
+    });
+
+    fireEvent.press(view.getByTestId("perfil-sign-out"));
+    expect(sessionController.signOut).toHaveBeenCalledTimes(1);
+
+    fireEvent.press(view.getByTestId("perfil-delete-account"));
+    await view.findByTestId("confirm-delete-dialog");
+    await act(async () => {
+      fireEvent.press(view.getByTestId("confirm-delete-confirm"));
+    });
+    expect(sessionController.deleteAccount).toHaveBeenCalledTimes(1);
   });
 });

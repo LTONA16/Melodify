@@ -1,27 +1,8 @@
 /**
- * El estado del formulario de Crear y Editar (BR11.1–BR11.7, BR12.1–BR12.7): la obra
- * elegida, el texto, la valoración, la comprobación de «ya opinaste», la carga de la
- * edición, el error de envío y las dos escrituras. Devuelve `{ state, actions }`.
- *
- * Por qué toda la lógica vive aquí y no en la pantalla: la vista es pura y no
- * temporiza ni escribe (frontend-components.md), y las dos escrituras comparten las
- * mismas reglas (BR12.7). El contenedor solo cablea navegación, snackbar y buscador.
- *
- * Decisiones:
- * - **La navegación no entra en el hook.** Cuando una escritura termina bien, el
- *   hook entrega un resultado (`published`, `saved` o `unchanged`) y el contenedor
- *   decide a dónde ir y qué aviso pedir. Así el hook se prueba sin cáscara y el orden
- *   «navegar y después avisar» (BR11.5, BR12.3) vive en un solo sitio.
- * - **`formKey` descarta el borrador** (BR11.1): al cambiar la entrada se vuelve a
- *   derivar el estado desde cero, con la obra preseleccionada o la opinión editada.
- *   Nunca se arrastra texto ni obra de la visita anterior.
- * - **El `409` no es un error**: pasa a `YaOpinada` y se relée la opinión propia para
- *   que «Editar mi opinión» tenga a dónde ir (BR11.6).
- * - **El `404` al guardar es un error de carga**: la opinión que se estaba editando
- *   ya no existe, así que se pinta «No pudimos cargar tu opinión.» con «Reintentar»
- *   (BR12.5). El resto de fallos conserva todo y pide reintentar (BR11.7, BR12.5).
- * - **«Guardar» compara el texto recortado**: unos espacios de más no son un cambio
- *   (BR12.4).
+ * El estado del formulario de Crear y Editar (BR11.1–BR11.7, BR12.1–BR12.7,
+ * WF-U5-07, BR3.7, BR4.1–BR4.8): soporta el camino remoto (`ContentGateway` +
+ * `DraftStore` con paso `0.5`, `PATCH /opinions/:id` sin `work`, manejo `409` y
+ * preservación de borradores ante expiración de sesión) y el almacén local.
  */
 import type { CreateEntry } from "@melodify/app-shell";
 import type { Catalog, WorkView } from "@melodify/catalog";
@@ -29,6 +10,15 @@ import type { ContentStore, OpinionView } from "@melodify/content-store";
 import { MAX_OPINION_LENGTH } from "@melodify/content-store";
 import { useCallback, useEffect, useState } from "react";
 
+import type { ContentGateway } from "../../data/content-gateway";
+import type { DraftStore } from "../../data/draft-store";
+import type { ServiceAvailability } from "../../data/service-availability";
+import type { AppOpinion, WorkRef, WorkTypeName } from "../../data/types";
+import {
+  MAX_OPINION_CHARS,
+  validateOpinionDraft as validateContractOpinionDraft,
+  validateWork as validateContractWork,
+} from "../../data/validators";
 import {
   isValidRating,
   validateOpinionDraft,
@@ -40,16 +30,16 @@ export type CrearMode = "create" | "edit";
 
 export type CrearScreenStatus = "loading" | "ready" | "loadError";
 
-/** El bloque de error que se pinta sobre el botón principal. */
 export type CrearSubmitError = "publish" | "save" | null;
 
-/**
- * Lo que el hook entrega cuando una escritura termina bien. «Sin cambios» no escribe
- * y aun así cierra: el contenedor no debe confundirlo con una edición guardada.
- */
+export interface CrearFieldError {
+  field: string;
+  message: string;
+}
+
 export type CrearOutcome =
-  | { kind: "published"; opinion: OpinionView }
-  | { kind: "saved"; opinion: OpinionView }
+  | { kind: "published"; opinion: OpinionView | AppOpinion }
+  | { kind: "saved"; opinion: OpinionView | AppOpinion }
   | { kind: "unchanged" };
 
 export interface CrearState {
@@ -59,38 +49,31 @@ export interface CrearState {
   text: string;
   rating: number;
   alreadyOpined: boolean;
-  /** La opinión propia vigente sobre la obra; es la que abre «Editar mi opinión». */
   ownOpinionId: string | null;
   submitError: CrearSubmitError;
+  submitErrorMessage?: string | null;
+  fieldError?: CrearFieldError | null;
+  submitting?: boolean;
   canSubmit: boolean;
-  /**
-   * Lo cargado al abrir la edición: contra esto compara «Guardar» para no sellar
-   * `updatedAt` sin cambios (BR12.4). En modo publicar es `null`.
-   */
   baseline: { text: string; rating: number } | null;
 }
 
 export interface CrearActions {
-  /** Fija la obra elegida y comprueba si ya tiene opinión propia (BR11.6). */
   chooseWork: (work: SelectedWork) => void;
   changeText: (text: string) => void;
   rate: (value: number) => void;
   clearRating: () => void;
   publish: () => void;
   save: () => void;
-  /** «Editar mi opinión» en `YaOpinada` (BR11.6). */
   editExisting: () => void;
-  /** «Reintentar» del error de carga (BR12.1). */
   retryLoad: () => void;
 }
 
-/** Lo que el hook necesita de C4: las dos lecturas y las dos escrituras. */
 export type CrearContentPort = Pick<
   ContentStore,
   "listOpinions" | "getOpinion" | "createOpinion" | "updateOpinion"
 >;
 
-/** Lo que necesita de C5: resolver la obra preseleccionada (BR11.10). */
 export type CrearCatalogPort = Pick<Catalog, "getWork">;
 
 export interface UseCrearDeps {
@@ -102,12 +85,22 @@ export interface UseCrearDeps {
   onEditExisting: (opinionId: string) => void;
 }
 
+export interface UseGatewayCrearDeps {
+  entry: CreateEntry;
+  viewerId: string | null;
+  gateway: ContentGateway;
+  catalog: CrearCatalogPort;
+  drafts?: DraftStore;
+  availability?: Pick<ServiceAvailability, "isWritable">;
+  onDone: (outcome: CrearOutcome) => void;
+  onEditExisting: (opinionId: string) => void;
+}
+
 export interface CrearController {
   state: CrearState;
   actions: CrearActions;
 }
 
-/** El formulario antes de tener identidad o datos: esqueletos, nada decidido. */
 function emptyState(mode: CrearMode): CrearState {
   return {
     status: "loading",
@@ -118,12 +111,42 @@ function emptyState(mode: CrearMode): CrearState {
     alreadyOpined: false,
     ownOpinionId: null,
     submitError: null,
+    submitErrorMessage: null,
+    fieldError: null,
+    submitting: false,
     canSubmit: false,
     baseline: null,
   };
 }
 
-/** Recalcula `canSubmit` con la validación compartida (BR11.2, BR12.7). */
+function toWorkType(work: Pick<SelectedWork, "workKind">): WorkTypeName {
+  return work.workKind === "album" ? "album" : "cancion";
+}
+
+function toWorkRef(work: SelectedWork): WorkRef {
+  return {
+    type: toWorkType(work),
+    externalId: work.workId,
+    title: work.title,
+    artist: work.artist,
+  };
+}
+
+function withGatewayValidity(state: CrearState): CrearState {
+  if (state.work === null) {
+    return { ...state, canSubmit: false };
+  }
+  const workIssue = validateContractWork(toWorkRef(state.work));
+  const draftIssue = validateContractOpinionDraft({
+    rating: state.rating,
+    text: state.text,
+  });
+  return {
+    ...state,
+    canSubmit: workIssue === null && draftIssue === null && !state.submitting,
+  };
+}
+
 function withValidity(state: CrearState): CrearState {
   const draft: OpinionDraft = {
     work: state.work,
@@ -134,11 +157,478 @@ function withValidity(state: CrearState): CrearState {
   return { ...state, canSubmit: validateOpinionDraft(draft).valid };
 }
 
-/**
- * La opinión propia sobre una obra, si la hay. Un fallo de lectura no bloquea
- * publicar: C4 respondería `409` en la carrera y el formulario lo trataría igual
- * (BR11.6).
- */
+function findOwnGatewayOpinion(
+  gateway: ContentGateway,
+  work: SelectedWork,
+): AppOpinion | null {
+  const fromFeed = gateway
+    .getFeedSnapshot()
+    .items.find(
+      (item) => item.isOwn && item.workId === work.workId,
+    );
+  if (fromFeed !== undefined) {
+    return fromFeed;
+  }
+  const fromWork = gateway
+    .getWorkSnapshot({ type: toWorkType(work), externalId: work.workId })
+    .items.find((item) => item.isOwn);
+  return fromWork ?? null;
+}
+
+export function useGatewayCrear({
+  entry,
+  viewerId,
+  gateway,
+  catalog,
+  drafts,
+  availability,
+  onDone,
+  onEditExisting,
+}: UseGatewayCrearDeps): CrearController {
+  const {
+    formKey,
+    mode,
+    preselectedWork,
+    preselectedWorkId,
+    editingOpinionId,
+  } = entry;
+
+  const [state, setState] = useState<CrearState>(() => emptyState(mode));
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (viewerId === null) {
+      return undefined;
+    }
+
+    if (mode === "edit") {
+      if (editingOpinionId === null) {
+        return undefined;
+      }
+
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState(emptyState("edit"));
+      let active = true;
+
+      const unsubscribe = gateway.subscribeOpinion(editingOpinionId, (snap) => {
+        if (!active) {
+          return;
+        }
+        if (snap.status === "loading") {
+          setState(emptyState("edit"));
+          return;
+        }
+        if (snap.item === null || !snap.item.isOwn) {
+          setState({ ...emptyState("edit"), status: "loadError" });
+          return;
+        }
+        const opinion = snap.item;
+        setState(
+          withGatewayValidity({
+            ...emptyState("edit"),
+            status: "ready",
+            work: {
+              workId: opinion.workId,
+              title: opinion.workTitle,
+              artist: opinion.workArtist,
+              coverUrl: null,
+              workKind: opinion.workType === "album" ? "album" : "track",
+            },
+            text: opinion.text,
+            rating: opinion.rating,
+            ownOpinionId: opinion.opinionId,
+            baseline: { text: opinion.text, rating: opinion.rating },
+          }),
+        );
+      });
+
+      void gateway.loadOpinion(editingOpinionId);
+
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }
+
+    let work: SelectedWork | null = null;
+    if (
+      preselectedWork !== null &&
+      preselectedWork.workId === preselectedWorkId
+    ) {
+      work = {
+        workId: preselectedWork.workId,
+        title: preselectedWork.title,
+        artist: preselectedWork.artist,
+        coverUrl: preselectedWork.coverUrl,
+        workKind: preselectedWork.workKind,
+      };
+    } else if (preselectedWorkId !== null) {
+      const found = catalog.getWork(preselectedWorkId);
+      if (found.ok) {
+        work = {
+          workId: found.value.workId,
+          title: found.value.title,
+          artist: found.value.artist,
+          coverUrl: found.value.coverUrl,
+          workKind: found.value.workKind,
+        };
+      }
+    }
+
+    const restored =
+      work !== null && drafts !== undefined
+        ? drafts.readOpinion(viewerId, {
+            type: toWorkType(work),
+            externalId: work.workId,
+          })
+        : null;
+    const own = work === null ? null : findOwnGatewayOpinion(gateway, work);
+
+    setState(
+      withGatewayValidity({
+        ...emptyState("create"),
+        status: "ready",
+        work,
+        text: restored?.text ?? "",
+        rating: restored?.rating ?? 0,
+        alreadyOpined: own !== null,
+        ownOpinionId: own?.opinionId ?? null,
+      }),
+    );
+
+    return undefined;
+  }, [
+    formKey,
+    mode,
+    preselectedWork,
+    preselectedWorkId,
+    editingOpinionId,
+    viewerId,
+    attempt,
+    gateway,
+    catalog,
+    drafts,
+  ]);
+
+  const persistDraft = useCallback(
+    (nextWork: SelectedWork | null, nextText: string, nextRating: number) => {
+      if (
+        mode !== "create" ||
+        viewerId === null ||
+        drafts === undefined ||
+        nextWork === null
+      ) {
+        return;
+      }
+      if (nextText.trim() === "" && nextRating === 0) {
+        drafts.clearOpinion(viewerId, toWorkRef(nextWork));
+        return;
+      }
+      drafts.saveOpinion({
+        userId: viewerId,
+        work: toWorkRef(nextWork),
+        text: nextText,
+        rating: nextRating,
+        returnRoute: "crear",
+      });
+    },
+    [mode, viewerId, drafts],
+  );
+
+  const chooseWork = useCallback(
+    (work: SelectedWork): void => {
+      const own = findOwnGatewayOpinion(gateway, work);
+      const restored =
+        viewerId !== null && drafts !== undefined
+          ? drafts.readOpinion(viewerId, toWorkRef(work))
+          : null;
+
+      setState((previous) =>
+        withGatewayValidity({
+          ...previous,
+          work,
+          text: restored?.text ?? previous.text,
+          rating: restored?.rating ?? previous.rating,
+          alreadyOpined: own !== null,
+          ownOpinionId: own?.opinionId ?? null,
+          submitError: null,
+          submitErrorMessage: null,
+          fieldError: null,
+        }),
+      );
+    },
+    [gateway, viewerId, drafts],
+  );
+
+  const changeText = useCallback(
+    (text: string): void => {
+      const clipped = text.slice(0, MAX_OPINION_CHARS);
+      setState((previous) => {
+        persistDraft(previous.work, clipped, previous.rating);
+        return withGatewayValidity({
+          ...previous,
+          text: clipped,
+          submitError: null,
+          submitErrorMessage: null,
+          fieldError: null,
+        });
+      });
+    },
+    [persistDraft],
+  );
+
+  const rate = useCallback(
+    (value: number): void => {
+      if (
+        !Number.isFinite(value) ||
+        value < 0.5 ||
+        value > 5 ||
+        !Number.isInteger(value * 2)
+      ) {
+        return;
+      }
+      setState((previous) => {
+        persistDraft(previous.work, previous.text, value);
+        return withGatewayValidity({
+          ...previous,
+          rating: value,
+          submitError: null,
+          submitErrorMessage: null,
+          fieldError: null,
+        });
+      });
+    },
+    [persistDraft],
+  );
+
+  const clearRating = useCallback((): void => {
+    setState((previous) => {
+      persistDraft(previous.work, previous.text, 0);
+      return withGatewayValidity({
+        ...previous,
+        rating: 0,
+        submitError: null,
+        submitErrorMessage: null,
+        fieldError: null,
+      });
+    });
+  }, [persistDraft]);
+
+  const publish = useCallback((): void => {
+    if (
+      state.status !== "ready" ||
+      state.mode !== "create" ||
+      !state.canSubmit ||
+      state.work === null ||
+      state.alreadyOpined ||
+      state.submitting ||
+      viewerId === null
+    ) {
+      return;
+    }
+
+    if (availability !== undefined && !availability.isWritable()) {
+      setState((previous) => ({
+        ...previous,
+        submitError: "publish",
+        submitErrorMessage:
+          "El servicio no responde. No puedes publicar ahora mismo.",
+      }));
+      return;
+    }
+
+    const work = state.work;
+    const workRef = toWorkRef(work);
+    const text = state.text;
+    const rating = state.rating;
+
+    persistDraft(work, text, rating);
+    setState((previous) =>
+      withGatewayValidity({
+        ...previous,
+        submitting: true,
+        submitError: null,
+        submitErrorMessage: null,
+        fieldError: null,
+      }),
+    );
+
+    void gateway.publishOpinion({ work: workRef, rating, text }).then((res) => {
+      if (res.ok) {
+        drafts?.clearOpinion(viewerId, workRef);
+        setState((previous) =>
+          withGatewayValidity({ ...previous, submitting: false }),
+        );
+        onDone({ kind: "published", opinion: res.value });
+        return;
+      }
+
+      if (res.kind === "conflict") {
+        void gateway.loadWorkOpinions(workRef).then(() => {
+          const own = findOwnGatewayOpinion(gateway, work);
+          setState((previous) =>
+            withGatewayValidity({
+              ...previous,
+              submitting: false,
+              alreadyOpined: true,
+              ownOpinionId: own?.opinionId ?? previous.ownOpinionId,
+              submitError: null,
+              submitErrorMessage: res.message,
+            }),
+          );
+        });
+        return;
+      }
+
+      if (res.kind === "validation") {
+        setState((previous) =>
+          withGatewayValidity({
+            ...previous,
+            submitting: false,
+            submitError: res.field ? null : "publish",
+            submitErrorMessage: res.field ? null : res.message,
+            fieldError: res.field
+              ? { field: res.field, message: res.message }
+              : null,
+          }),
+        );
+        return;
+      }
+
+      setState((previous) =>
+        withGatewayValidity({
+          ...previous,
+          submitting: false,
+          submitError: "publish",
+          submitErrorMessage: res.message,
+        }),
+      );
+    });
+  }, [state, viewerId, availability, persistDraft, gateway, drafts, onDone]);
+
+  const save = useCallback((): void => {
+    if (
+      state.status !== "ready" ||
+      state.mode !== "edit" ||
+      !state.canSubmit ||
+      state.ownOpinionId === null ||
+      state.submitting ||
+      viewerId === null
+    ) {
+      return;
+    }
+
+    const baseline = state.baseline;
+    if (
+      baseline !== null &&
+      state.text.trim() === baseline.text.trim() &&
+      state.rating === baseline.rating
+    ) {
+      onDone({ kind: "unchanged" });
+      return;
+    }
+
+    if (availability !== undefined && !availability.isWritable()) {
+      setState((previous) => ({
+        ...previous,
+        submitError: "save",
+        submitErrorMessage:
+          "El servicio no responde. No puedes guardar los cambios ahora mismo.",
+      }));
+      return;
+    }
+
+    const opinionId = state.ownOpinionId;
+    setState((previous) =>
+      withGatewayValidity({
+        ...previous,
+        submitting: true,
+        submitError: null,
+        submitErrorMessage: null,
+        fieldError: null,
+      }),
+    );
+
+    void gateway
+      .editOpinion(opinionId, { rating: state.rating, text: state.text })
+      .then((res) => {
+        if (res.ok) {
+          setState((previous) =>
+            withGatewayValidity({ ...previous, submitting: false }),
+          );
+          onDone({ kind: "saved", opinion: res.value });
+          return;
+        }
+
+        if (res.kind === "notFound") {
+          setState((previous) => ({
+            ...previous,
+            submitting: false,
+            status: "loadError",
+            submitError: null,
+          }));
+          return;
+        }
+
+        if (res.kind === "validation") {
+          setState((previous) =>
+            withGatewayValidity({
+              ...previous,
+              submitting: false,
+              submitError: res.field ? null : "save",
+              submitErrorMessage: res.field ? null : res.message,
+              fieldError: res.field
+                ? { field: res.field, message: res.message }
+                : null,
+            }),
+          );
+          return;
+        }
+
+        setState((previous) =>
+          withGatewayValidity({
+            ...previous,
+            submitting: false,
+            submitError: "save",
+            submitErrorMessage: res.message,
+          }),
+        );
+      });
+  }, [state, viewerId, availability, gateway, onDone]);
+
+  const editExisting = useCallback((): void => {
+    if (state.ownOpinionId === null) {
+      return;
+    }
+    onEditExisting(state.ownOpinionId);
+  }, [state.ownOpinionId, onEditExisting]);
+
+  const retryLoad = useCallback((): void => {
+    setAttempt((previous) => previous + 1);
+  }, []);
+
+  const resolvedState =
+    viewerId === null
+      ? emptyState(mode)
+      : mode === "edit" && editingOpinionId === null
+        ? { ...emptyState("edit"), status: "loadError" as const }
+        : state;
+
+  return {
+    state: resolvedState,
+    actions: {
+      chooseWork,
+      changeText,
+      rate,
+      clearRating,
+      publish,
+      save,
+      editExisting,
+      retryLoad,
+    },
+  };
+}
+
 function findOwnOpinion(
   content: CrearContentPort,
   workId: string,
@@ -155,13 +645,11 @@ function findOwnOpinion(
 
 interface EntryFields {
   mode: CrearMode;
-  /** La obra ya resuelta por la pantalla que abrió Crear: gana sobre el id. */
   preselectedWork: WorkView | null;
   preselectedWorkId: string | null;
   editingOpinionId: string | null;
 }
 
-/** Deriva el estado inicial de una visita: carga, borrador vacío o edición leída. */
 function deriveState(
   entry: EntryFields,
   viewerId: string | null,
@@ -171,7 +659,6 @@ function deriveState(
   const base = emptyState(entry.mode);
 
   if (viewerId === null) {
-    // Sin identidad no se puede decidir «ya opinaste» ni leer la edición.
     return base;
   }
 
@@ -198,8 +685,6 @@ function deriveState(
         workId: opinion.workId,
         title: opinion.workTitle,
         artist: opinion.workArtist,
-        // La portada la decide C5 y aquí no hace falta: la fila pinta el bloque
-        // con la inicial, como el resto de la app sin sesión de Spotify (BR5.3).
         coverUrl: null,
       },
       text: opinion.text,
@@ -211,8 +696,6 @@ function deriveState(
 
   let work: SelectedWork | null = null;
 
-  // La obra que ya venía resuelta gana sobre volver a buscarla por id (BR11.10):
-  // conserva el título, la portada y `workKind` que la ruta ya conocía.
   if (
     entry.preselectedWork !== null &&
     entry.preselectedWork.workId === entry.preselectedWorkId
@@ -265,18 +748,10 @@ export function useCrear({
     preselectedWorkId,
     editingOpinionId,
   } = entry;
-  // El primer render pinta el estado honesto —cargando— y el efecto deriva los datos
-  // una sola vez por visita. Derivarlo también en el inicializador duplicaría las
-  // lecturas de C4 sin cambiar lo que se ve.
   const [state, setState] = useState<CrearState>(() => emptyState(mode));
-  // Reintentar la carga de la edición vuelve a derivar el estado sin cambiar la
-  // entrada; el contador es lo único que hace falta para disparar el efecto.
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    // Cada visita (formKey) y cada resolución de identidad vuelven a derivar el
-    // formulario: es una sincronización con una fuente externa (la entrada de C2 y
-    // la sesión), no un estado derivado que la regla del linter describa.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState(
       deriveState(
@@ -319,8 +794,6 @@ export function useCrear({
   );
 
   const changeText = useCallback((text: string): void => {
-    // El campo ya recorta por `maxLength`; el tope aquí es la segunda mitad de la
-    // regla, para que ni un valor pegado se cuele (BR11.3).
     setState((previous) =>
       withValidity({
         ...previous,
@@ -374,8 +847,6 @@ export function useCrear({
     }
 
     if (result.code === 409) {
-      // Carrera con otra pestaña o con una comprobación previa fallida: la obra ya
-      // tiene opinión propia, que es exactamente `YaOpinada` (BR11.6).
       const own = findOwnOpinion(content, work.workId, viewerId);
 
       setState((previous) =>
@@ -389,8 +860,6 @@ export function useCrear({
       return;
     }
 
-    // `422` y cualquier otro fallo: el texto exacto sobre el botón, con todo
-    // conservado para reintentar (BR11.7).
     setState((previous) => ({ ...previous, submitError: "publish" }));
   }, [state, viewerId, content, onDone]);
 
@@ -413,7 +882,6 @@ export function useCrear({
       text === baseline.text.trim() &&
       state.rating === baseline.rating
     ) {
-      // Ni escritura, ni `updatedAt`, ni confirmación (BR12.4).
       onDone({ kind: "unchanged" });
       return;
     }
@@ -432,8 +900,6 @@ export function useCrear({
     }
 
     if (result.code === 404) {
-      // La opinión que se estaba editando ya no existe: es el error de carga, no el
-      // de guardado (BR12.5).
       setState((previous) => ({
         ...previous,
         status: "loadError",
@@ -457,8 +923,15 @@ export function useCrear({
     setAttempt((previous) => previous + 1);
   }, []);
 
+  const resolvedState =
+    viewerId === null
+      ? emptyState(mode)
+      : mode === "edit" && editingOpinionId === null
+        ? { ...emptyState("edit"), status: "loadError" as const }
+        : state;
+
   return {
-    state,
+    state: resolvedState,
     actions: {
       chooseWork,
       changeText,

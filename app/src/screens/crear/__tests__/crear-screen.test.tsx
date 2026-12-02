@@ -24,6 +24,9 @@ import type {
 import { ThemeProvider } from "@melodify/design-system";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createDraftStore } from "../../../data/draft-store";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { CrearScreen } from "../CrearScreen";
 import { CREAR_CONNECT_BODY } from "../CrearView";
 import { SEARCH_DEBOUNCE_MS } from "../../../state/useWorkSearch";
@@ -614,5 +617,502 @@ describe("CrearScreen — buscador y visitas", () => {
     expect(view.getByTestId("rating-input-value")).toHaveTextContent(
       "Sin valorar",
     );
+  });
+});
+
+describe("CrearScreen — u5-app-adapter (ContentGateway, DraftStore, 409, PATCH sin work)", () => {
+  it("restaura un borrador de DraftStore y maneja 409 ofreciendo editar", async () => {
+
+    const api = {
+      async request<T>(req: { method: string; path: string }) {
+        if (req.method === "POST" && req.path === "/opinions") {
+          return {
+            ok: false as const,
+            kind: "conflict" as const,
+            status: 409,
+            message: "Ya opinaste sobre esta obra.",
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            items: [
+              {
+                opinionId: "op-existing-1",
+                work: {
+                  type: "cancion" as const,
+                  externalId: WORK_1.workId,
+                  title: WORK_1.title,
+                  artist: WORK_1.artist,
+                },
+                author: {
+                  authorId: DEMO,
+                  displayName: "Demo",
+                  handle: "demo",
+                  followedByMe: false,
+                },
+                text: "Anterior",
+                rating: 4,
+                createdAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                likeCount: 0,
+                commentCount: 0,
+                likedByMe: false,
+                isOwn: true,
+              },
+            ],
+            nextCursor: null,
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const drafts = createDraftStore();
+    drafts.activateUser(DEMO);
+    drafts.saveOpinion({
+      userId: DEMO,
+      work: {
+        type: "cancion",
+        externalId: WORK_1.workId,
+        title: WORK_1.title,
+        artist: WORK_1.artist,
+      },
+      text: "Borrador recuperado",
+      rating: 4.5,
+      returnRoute: "crear",
+    });
+
+    const gateway = createContentGateway({ api, availability, drafts });
+    const session: AppSession = {
+      getSession: jest.fn(async () => ({ code: 200 as const, session: SIGNED_IN })),
+      signIn: jest.fn(),
+      signOut: jest.fn(),
+      subscribeSession: jest.fn(() => () => undefined),
+    };
+    const catalog: Catalog = {
+      coverFor: () => ({ kind: "initialBlock", value: null }),
+      countOpinions: (workId: string) => ({ workId, count: 0 }),
+      getWork: (id: string) => ({ ok: true as const, code: 200 as const, value: WORK_1, message: "" } as never),
+      listSampleWorks: () => ({ works: [WORK_1] }),
+      searchWorks: jest.fn(),
+      retryCovers: jest.fn(),
+      getCoverFailure: () => false,
+      subscribe: () => () => undefined,
+    };
+    const shell: ShellServices = {
+      network: { online: true, subscribe: () => () => undefined },
+      spotify: {
+        status: "disconnected",
+        subscribe: (l) => {
+          l("disconnected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <CreateEntryContext.Provider
+              value={{
+                ...ENTRY_CREATE,
+                preselectedWork: WORK_1,
+                preselectedWorkId: WORK_1.workId,
+              }}
+            >
+              <CrearScreen
+                session={session}
+                catalog={catalog}
+                gateway={gateway}
+                drafts={drafts}
+                availability={availability}
+              />
+            </CreateEntryContext.Provider>
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    const textField = await screen.findByTestId("crear-text");
+    expect(textField.props.value).toBe("Borrador recuperado");
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("crear-submit"));
+    });
+
+    await screen.findByTestId("crear-already-opined");
+    fireEvent.press(screen.getByTestId("crear-edit-existing"));
+    expect(global.openEdit).toHaveBeenCalledWith({ opinionId: "op-existing-1" });
+  });
+
+  it("en modo edición envía PATCH /opinions/:id estrictamente con { rating, text } sin work", async () => {
+
+    const bodies: unknown[] = [];
+    const api = {
+      async request<T>(req: { method: string; path: string; body?: unknown }) {
+        if (req.method === "GET") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              opinionId: "op-edit-1",
+              work: {
+                type: "cancion" as const,
+                externalId: WORK_1.workId,
+                title: WORK_1.title,
+                artist: WORK_1.artist,
+              },
+              author: {
+                authorId: DEMO,
+                displayName: "Demo",
+                handle: "demo",
+                followedByMe: false,
+              },
+              text: "Texto inicial",
+              rating: 4,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+              likeCount: 0,
+              commentCount: 0,
+              likedByMe: false,
+              isOwn: true,
+            } as T,
+          };
+        }
+        bodies.push(req.body);
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            opinionId: "op-edit-1",
+            work: {
+              type: "cancion" as const,
+              externalId: WORK_1.workId,
+              title: WORK_1.title,
+              artist: WORK_1.artist,
+            },
+            author: {
+              authorId: DEMO,
+              displayName: "Demo",
+              handle: "demo",
+              followedByMe: false,
+            },
+            text: "Texto editado",
+            rating: 4,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-02T00:00:00.000Z",
+            likeCount: 0,
+            commentCount: 0,
+            likedByMe: false,
+            isOwn: true,
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const gateway = createContentGateway({ api, availability });
+    const session: AppSession = {
+      getSession: jest.fn(async () => ({ code: 200 as const, session: SIGNED_IN })),
+      signIn: jest.fn(),
+      signOut: jest.fn(),
+      subscribeSession: jest.fn(() => () => undefined),
+    };
+    const catalog: Catalog = {
+      coverFor: () => ({ kind: "initialBlock", value: null }),
+      countOpinions: (workId: string) => ({ workId, count: 0 }),
+      getWork: jest.fn(),
+      listSampleWorks: () => ({ works: [] }),
+      searchWorks: jest.fn(),
+      retryCovers: jest.fn(),
+      getCoverFailure: () => false,
+      subscribe: () => () => undefined,
+    };
+    const shell: ShellServices = {
+      network: { online: true, subscribe: () => () => undefined },
+      spotify: {
+        status: "disconnected",
+        subscribe: (l) => {
+          l("disconnected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <CreateEntryContext.Provider
+              value={{
+                mode: "edit",
+                preselectedWork: null,
+                preselectedWorkId: null,
+                editingOpinionId: "op-edit-1",
+                returnTo: "inicio",
+                formKey: 9,
+              }}
+            >
+              <CrearScreen
+                session={session}
+                catalog={catalog}
+                gateway={gateway}
+                availability={availability}
+              />
+            </CreateEntryContext.Provider>
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await screen.findByDisplayValue("Texto inicial");
+    fireEvent.changeText(screen.getByTestId("crear-text"), "Texto editado");
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("crear-submit"));
+    });
+
+    expect(bodies).toEqual([{ rating: 4, text: "Texto editado" }]);
+    expect(global.closeCreate).toHaveBeenCalledTimes(1);
+    expect(global.showSnackbar).toHaveBeenCalledWith({
+      message: "Opinión actualizada",
+    });
+  });
+
+  it("maneja error 422 por campo, cambio de texto/valoración y publicar exitoso", async () => {
+    let failValidation = true;
+    const api = {
+      async request<T>(req: { method: string; path: string }) {
+        if (req.method === "POST" && req.path === "/opinions" && failValidation) {
+          return {
+            ok: false as const,
+            kind: "validation" as const,
+            status: 422,
+            field: "text",
+            message: "La reseña contiene un formato no admitido.",
+          };
+        }
+        if (req.method === "POST" && req.path === "/opinions") {
+          return {
+            ok: true as const,
+            status: 201,
+            value: {
+              opinionId: "op-created-1",
+              work: {
+                type: "cancion" as const,
+                externalId: WORK_1.workId,
+                title: WORK_1.title,
+                artist: WORK_1.artist,
+              },
+              author: {
+                authorId: DEMO,
+                displayName: "Demo",
+                handle: "demo",
+                followedByMe: false,
+              },
+              text: "Excelente disco",
+              rating: 4,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+              likeCount: 0,
+              commentCount: 0,
+              likedByMe: false,
+              isOwn: true,
+            } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: { items: [], nextCursor: null } as T,
+        };
+      },
+    };
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const drafts = createDraftStore();
+    drafts.activateUser(DEMO);
+    const gateway = createContentGateway({ api, availability, drafts });
+    const session: AppSession = {
+      getSession: jest.fn(async () => ({ code: 200 as const, session: SIGNED_IN })),
+      signIn: jest.fn(),
+      signOut: jest.fn(),
+      subscribeSession: jest.fn(() => () => undefined),
+    };
+    const catalog: Catalog = {
+      coverFor: () => ({ kind: "initialBlock", value: null }),
+      countOpinions: (workId: string) => ({ workId, count: 0 }),
+      getWork: () => ({ ok: true as const, code: 200 as const, value: WORK_1, message: "" } as never),
+      listSampleWorks: () => ({ works: [WORK_1] }),
+      searchWorks: jest.fn(),
+      retryCovers: jest.fn(),
+      getCoverFailure: () => false,
+      subscribe: () => () => undefined,
+    };
+    const shell: ShellServices = {
+      network: { online: true, subscribe: () => () => undefined },
+      spotify: {
+        status: "disconnected",
+        subscribe: (l) => {
+          l("disconnected");
+          return () => undefined;
+        },
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <CreateEntryContext.Provider value={{ ...ENTRY_CREATE, formKey: 12 }}>
+              <CrearScreen
+                session={session}
+                catalog={catalog}
+                gateway={gateway}
+                drafts={drafts}
+                availability={availability}
+              />
+            </CreateEntryContext.Provider>
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId("work-result-work-1");
+    fireEvent.press(screen.getByTestId("work-result-work-1"));
+    fireEvent.changeText(screen.getByTestId("crear-text"), "Excelente disco");
+    fireEvent.press(screen.getByTestId("rating-input-star-4"));
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("crear-submit"));
+    });
+    expect(screen.getByTestId("crear-text-error")).toHaveTextContent(
+      "La reseña contiene un formato no admitido.",
+    );
+
+    failValidation = false;
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("crear-submit"));
+    });
+    expect(global.goToTab).toHaveBeenCalledWith({ name: "inicio" });
+    expect(global.showSnackbar).toHaveBeenCalledWith({
+      message: "Opinión publicada",
+    });
   });
 });

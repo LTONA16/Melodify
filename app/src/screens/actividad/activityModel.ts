@@ -1,16 +1,30 @@
 /**
- * Mapa de presentación de la Actividad (BR24.4). C8 entrega grupos con su día,
- * su etiqueta y sus eventos; aquí solo se copian los campos que la vista pinta.
- * La vista no importa C8: conoce este modelo y las piezas de C1, y nada más.
+ * Mapa de presentación de la Actividad (BR24.4, BR6.4).
+ *
+ * Traduce tanto los grupos de C8 (respaldo local) como los de `ActivityGateway`
+ * (los cinco `kind` públicos de U5) al modelo que `ActividadView` pinta.
  */
 import type { ActivityGroupView } from "@melodify/activity";
 import type { ActivityEventSummary } from "@melodify/design-system";
 
+import type {
+  AppActivityEvent,
+  AppActivityGroup,
+  AppActivityKind,
+} from "../../data/types";
+
+export type ActividadEventKind =
+  | ActivityEventSummary["kind"]
+  | AppActivityKind;
+
 export interface ActividadEvent {
   eventId: string;
-  kind: ActivityEventSummary["kind"];
-  opinionId: string;
-  workTitle: string;
+  kind: ActividadEventKind;
+  opinionId?: string;
+  workTitle?: string;
+  excerpt?: string;
+  subjectHandle?: string;
+  subjectName?: string;
   createdAt: string;
   actorHandle?: string;
 }
@@ -21,7 +35,9 @@ export interface ActividadSection {
   events: ActividadEvent[];
 }
 
-function toEvent(event: ActivityGroupView["events"][number]): ActividadEvent {
+function toLegacyEvent(
+  event: ActivityGroupView["events"][number],
+): ActividadEvent {
   const mapped: ActividadEvent = {
     eventId: event.eventId,
     kind: event.kind,
@@ -30,7 +46,6 @@ function toEvent(event: ActivityGroupView["events"][number]): ActividadEvent {
     createdAt: event.createdAt,
   };
 
-  // Solo se copia `actorHandle` cuando existe: las filas propias no lo esperan.
   if (event.actorHandle !== undefined) {
     mapped.actorHandle = event.actorHandle;
   }
@@ -44,6 +59,33 @@ export function toActividadSections(
   return groups.map((group) => ({
     day: group.day,
     label: group.label,
-    events: group.events.map(toEvent),
+    events: group.events.map(toLegacyEvent),
+  }));
+}
+
+function toGatewayEvent(event: AppActivityEvent): ActividadEvent {
+  return {
+    eventId: event.eventId,
+    kind: event.kind,
+    createdAt: event.createdAt,
+    ...(event.opinionId === undefined ? {} : { opinionId: event.opinionId }),
+    ...(event.workTitle === undefined ? {} : { workTitle: event.workTitle }),
+    ...(event.excerpt === undefined ? {} : { excerpt: event.excerpt }),
+    ...(event.subjectHandle === undefined
+      ? {}
+      : { subjectHandle: event.subjectHandle }),
+    ...(event.subjectName === undefined
+      ? {}
+      : { subjectName: event.subjectName }),
+  };
+}
+
+export function toGatewayActividadSections(
+  groups: readonly AppActivityGroup[],
+): ActividadSection[] {
+  return groups.map((group) => ({
+    day: group.day,
+    label: group.label,
+    events: group.events.map(toGatewayEvent),
   }));
 }

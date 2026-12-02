@@ -21,6 +21,8 @@ import { createContentStore, type ContentStore } from "@melodify/content-store";
 import { ThemeProvider } from "@melodify/design-system";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { DetalleObraScreen } from "../DetalleObraScreen";
 
 /**
@@ -219,7 +221,7 @@ describe("DetalleObraScreen", () => {
     );
     expect(
       within(view.getByTestId("work-header")).getByTestId("rating-value"),
-    ).toHaveTextContent("5 de 5");
+    ).toHaveTextContent("4.5 de 5");
     expect(view.getByTestId("work-header-count")).toHaveTextContent(
       "2 opiniones",
     );
@@ -400,5 +402,178 @@ describe("DetalleObraScreen", () => {
     fireEvent.press(view.getByTestId("error-state-retry"));
 
     expect(view.getByText("No pudimos cargar esta obra.")).toBeVisible();
+  });
+});
+
+describe("DetalleObraScreen — u5-app-adapter (ContentGateway y cursor)", () => {
+  it("envía externalId opaco, conserva 0.5, distingue vacío y etiqueta media con cursor", async () => {
+
+    const paths: string[] = [];
+    const api = {
+      async request<T>(req: {
+        path: string;
+        query?: Record<string, string | number | null | undefined>;
+      }) {
+        paths.push(req.path);
+        if (req.path.includes("EMPTY_01")) {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { items: [], nextCursor: null } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            items: [
+              {
+                opinionId: "op-g-1",
+                work: {
+                  type: "album" as const,
+                  externalId: "OpAqUe_09",
+                  title: "Discovery",
+                  artist: "Daft Punk",
+                },
+                author: {
+                  authorId: "u-2",
+                  displayName: "Clara",
+                  handle: "clara",
+                  followedByMe: false,
+                },
+                text: "Clásico.",
+                rating: 4.5,
+                createdAt: NOW,
+                updatedAt: NOW,
+                likeCount: 0,
+                commentCount: 0,
+                likedByMe: false,
+                isOwn: false,
+              },
+            ],
+            nextCursor: "cur-next",
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const backup = createContentStore({ now: NOW });
+    const gateway = createContentGateway({ api, availability, backup });
+    const net = networkDouble(true);
+    const catalog = createCatalog({
+      content: backup,
+      connectivity: net.connectivity,
+      session: null,
+      search: null,
+      resolve: null,
+    });
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "disconnected",
+        subscribe: () => () => undefined,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    const view = render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <DetalleObraScreen
+              work={{
+                workId: "OpAqUe_09",
+                data: {
+                  workId: "OpAqUe_09",
+                  title: "Discovery",
+                  artist: "Daft Punk",
+                  coverUrl: null,
+                  origin: "spotify",
+                  workKind: "album",
+                },
+              }}
+              session={signedInSession()}
+              catalog={catalog}
+              gateway={gateway}
+              availability={availability}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await view.findByTestId("opinion-card-op-g-1");
+    expect(paths[0]).toBe("/works/album/OpAqUe_09/opinions");
+    expect(view.getByTestId("detalle-obra-loaded-average-label")).toHaveTextContent(
+      "Media de las opiniones cargadas (1)",
+    );
+    expect(view.getByTestId("detalle-obra-load-more")).toBeTruthy();
+
+    view.rerender(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <DetalleObraScreen
+              work={{
+                workId: "EMPTY_01",
+                data: {
+                  workId: "EMPTY_01",
+                  title: "Vacía",
+                  artist: "Nadie",
+                  coverUrl: null,
+                  origin: "sample",
+                  workKind: "track",
+                },
+              }}
+              session={signedInSession()}
+              catalog={catalog}
+              gateway={gateway}
+              availability={availability}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await view.findByText("Todavía no hay opiniones de esta obra.");
+    expect(view.getByText("Publicar la primera opinión")).toBeVisible();
   });
 });

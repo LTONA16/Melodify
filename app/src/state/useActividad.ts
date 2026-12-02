@@ -1,12 +1,6 @@
 /**
- * Puente entre C8 y la vista de Actividad (NFR8.16, NFR9.8, BR23.1–BR23.5): traduce la
- * suscripción a los cuatro estados que la pantalla pinta y guarda el aviso de red
- * aparte. C8 sigue siendo el dueño de la derivación; este hook no la repite.
- *
- * El error se registra una vez por intento: C8 puede emitir `error` más de una vez
- * mientras falla el mismo intento (derivación y siguiente emisión de C4), y un log
- * por emisión llenaría la consola con el mismo defecto. `retryActivity` emite
- * `loading` antes de volver a intentar, y ese cambio rearma el registro.
+ * Puente entre actividad (C8 o `ActivityGateway`) y la vista de Actividad
+ * (NFR8.16, BR6.4).
  */
 import type {
   ActivityFeed,
@@ -17,6 +11,15 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { logger, type AppLogger } from "../bootstrap/logger";
+import type {
+  ActivityGateway,
+  ActivitySnapshot,
+} from "../data/activity-gateway";
+import type {
+  AppActivityGroup,
+  ResourceError,
+  ResourceStatus,
+} from "../data/types";
 
 export type ActividadStatus = ActivityStatus;
 
@@ -26,12 +29,84 @@ export interface ActividadState {
   retry: () => void;
 }
 
+export interface GatewayActividadState {
+  status: ResourceStatus;
+  groups: AppActivityGroup[];
+  cursor: string | null;
+  error: ResourceError | null;
+  fromBackup: boolean;
+  retry: () => void;
+  loadMore: () => void;
+}
+
 interface Snapshot {
   status: ActividadStatus;
   groups: ActivityGroupView[];
 }
 
 const LOADING: Snapshot = { status: "loading", groups: [] };
+
+const GATEWAY_LOADING: ActivitySnapshot = {
+  status: "loading",
+  events: [],
+  groups: [],
+  cursor: null,
+  error: null,
+  fromBackup: false,
+};
+
+export function useGatewayActividad(
+  handle: string | null,
+  gateway: ActivityGateway,
+  log: AppLogger = logger,
+): GatewayActividadState {
+  const [snapshot, setSnapshot] = useState<ActivitySnapshot>(() =>
+    handle === null ? GATEWAY_LOADING : gateway.getSnapshot(handle),
+  );
+  const lastStatus = useRef<ResourceStatus>("loading");
+
+  useEffect(() => {
+    if (handle === null) {
+      return undefined;
+    }
+
+    lastStatus.current = "loading";
+    const unsubscribe = gateway.subscribe(handle, (next) => {
+      if (next.status === "error" && lastStatus.current !== "error") {
+        log.error("ACTIVITY_LOAD_FAILED", "No se pudo cargar la actividad");
+      }
+      lastStatus.current = next.status;
+      setSnapshot(next);
+    });
+
+    void gateway.load(handle);
+    return unsubscribe;
+  }, [handle, gateway, log]);
+
+  const retry = useCallback(() => {
+    if (handle !== null) {
+      void gateway.retry(handle);
+    }
+  }, [handle, gateway]);
+
+  const loadMore = useCallback(() => {
+    if (handle !== null) {
+      void gateway.loadMore(handle);
+    }
+  }, [handle, gateway]);
+
+  const effective = handle === null ? GATEWAY_LOADING : snapshot;
+
+  return {
+    status: effective.status,
+    groups: effective.groups,
+    cursor: effective.cursor,
+    error: effective.error,
+    fromBackup: effective.fromBackup,
+    retry,
+    loadMore,
+  };
+}
 
 export function useActividad(
   activity: ActivityFeed,
@@ -52,7 +127,6 @@ export function useActividad(
       }
 
       if (view.status === "error" && lastStatus.current !== "error") {
-        // Texto fijo y sin contexto: ni títulos, ni ids, ni handles, ni códigos C4.
         log.error("ACTIVITY_LOAD_FAILED", "No se pudo derivar la actividad");
       }
       lastStatus.current = view.status;

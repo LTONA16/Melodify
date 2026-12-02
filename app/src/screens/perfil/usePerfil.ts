@@ -1,22 +1,25 @@
 /**
- * El perfil de quien usa la app (F10): identidad, contadores y opiniones propias.
- *
- * Se suscribe a C4 y, en cada emisión, lee el autor y sus seguimientos con C4 y las
- * opiniones propias ya ordenadas por C4 de la más reciente a la más antigua (BR9.3).
- * Sin `viewerId` no se llama a `getAuthor`: la pantalla sigue en `loading` hasta que
- * C3 emite, en lugar de pintar un error por algo que se resuelve solo (NFR1.4).
- *
- * Las dependencias llegan como argumentos: el hook no importa la composición, así que
- * la pantalla decide qué C4 usa y la prueba pasa un almacén real sin doblar módulos
- * (NFR1.8).
- *
- * Una lectura que falla se pinta con `ErrorState` y se registra con
- * `CONTENT_READ_FAILED`; el mensaje del almacén no llega a la pantalla (NFR9.4).
+ * El perfil propio y ajeno (F10, BR6.2): soporta tanto el modo remoto con
+ * `ContentGateway` (`GET /me` + `GET /users/:handle` para el propio; solo
+ * `GET /users/:handle` para un perfil ajeno) como el almacén local `ContentStore`.
  */
-import type { AuthorDetailView, ContentStore, OpinionView } from "@melodify/content-store";
+import type {
+  AuthorDetailView,
+  ContentStore,
+  OpinionView,
+} from "@melodify/content-store";
 import { useCallback, useEffect, useState } from "react";
 
 import { logger, type AppLogger } from "../../bootstrap/logger";
+import type {
+  ContentGateway,
+  SingleResourceSnapshot,
+} from "../../data/content-gateway";
+import type {
+  AppAuthorDetail,
+  AppProfile,
+  ResourceStatus,
+} from "../../data/types";
 import type { ContentStatus } from "../../state/useContent";
 
 export interface PerfilState {
@@ -26,8 +29,15 @@ export interface PerfilState {
   retry: () => void;
 }
 
+export interface GatewayPerfilState {
+  status: ResourceStatus;
+  isOwnProfile: boolean;
+  profile: AppProfile | null;
+  detail: AppAuthorDetail | null;
+  retry: () => void;
+}
+
 interface Snapshot {
-  /** A quién mira esta foto; si la identidad cambia, la foto está vieja. */
   key: string;
   status: ContentStatus;
   author: AuthorDetailView | null;
@@ -40,6 +50,106 @@ function keyOf(viewerId: string | null, attempt: number): string {
 
 function loadingSnapshot(key: string): Snapshot {
   return { key, status: "loading", author: null, opinions: [] };
+}
+
+const EMPTY_ME: SingleResourceSnapshot<AppProfile> = {
+  status: "loading",
+  item: null,
+  error: null,
+  fromBackup: false,
+};
+
+const EMPTY_DETAIL: SingleResourceSnapshot<AppAuthorDetail> = {
+  status: "loading",
+  item: null,
+  error: null,
+  fromBackup: false,
+};
+
+export function useGatewayPerfil(
+  viewerId: string | null,
+  ownHandle: string | null,
+  targetHandle: string | undefined,
+  gateway: ContentGateway,
+): GatewayPerfilState {
+  const effectiveHandle = targetHandle ?? ownHandle;
+  const isOwnProfile =
+    targetHandle === undefined ||
+    (ownHandle !== null &&
+      targetHandle.trim().toLowerCase() === ownHandle.trim().toLowerCase());
+
+  const [meSnap, setMeSnap] = useState<SingleResourceSnapshot<AppProfile>>(() =>
+    isOwnProfile ? gateway.getProfileMeSnapshot() : EMPTY_ME,
+  );
+  const [detailSnap, setDetailSnap] = useState<
+    SingleResourceSnapshot<AppAuthorDetail>
+  >(() =>
+    effectiveHandle === null
+      ? EMPTY_DETAIL
+      : gateway.getProfileSnapshot(effectiveHandle),
+  );
+
+  useEffect(() => {
+    if (viewerId === null || !isOwnProfile) {
+      return undefined;
+    }
+
+    const unsub = gateway.subscribeProfileMe(setMeSnap);
+    void gateway.loadProfileMe();
+    return unsub;
+  }, [viewerId, isOwnProfile, gateway]);
+
+  const activeMeSnap = viewerId === null || !isOwnProfile ? EMPTY_ME : meSnap;
+  const resolvedHandle = isOwnProfile
+    ? (activeMeSnap.item?.handle ?? ownHandle)
+    : effectiveHandle;
+
+  useEffect(() => {
+    if (viewerId === null || resolvedHandle === null) {
+      return undefined;
+    }
+
+    const unsub = gateway.subscribeProfile(resolvedHandle, setDetailSnap);
+    void gateway.loadProfile(resolvedHandle);
+    return unsub;
+  }, [viewerId, resolvedHandle, gateway]);
+
+  const activeDetailSnap =
+    viewerId === null || resolvedHandle === null ? EMPTY_DETAIL : detailSnap;
+
+  const retry = useCallback(() => {
+    if (isOwnProfile) {
+      void gateway.loadProfileMe();
+    }
+    if (resolvedHandle !== null) {
+      void gateway.loadProfile(resolvedHandle);
+    }
+  }, [isOwnProfile, resolvedHandle, gateway]);
+
+  let status: ResourceStatus = activeDetailSnap.status;
+  if (isOwnProfile) {
+    if (activeMeSnap.status === "error" || activeDetailSnap.status === "error") {
+      status = "error";
+    } else if (
+      activeMeSnap.status === "offline" ||
+      activeDetailSnap.status === "offline"
+    ) {
+      status = "offline";
+    } else if (activeMeSnap.status === "loading") {
+      status = "loading";
+    } else if (activeMeSnap.status === "ready") {
+      status =
+        activeDetailSnap.status === "loading" ? "ready" : activeDetailSnap.status;
+    }
+  }
+
+  return {
+    status,
+    isOwnProfile,
+    profile: isOwnProfile ? activeMeSnap.item : null,
+    detail: activeDetailSnap.item,
+    retry,
+  };
 }
 
 export function usePerfil(

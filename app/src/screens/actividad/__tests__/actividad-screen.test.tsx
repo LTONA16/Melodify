@@ -11,6 +11,9 @@ import { createContentStore } from "@melodify/content-store";
 import { ThemeProvider } from "@melodify/design-system";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createActivityGateway } from "../../../data/activity-gateway";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { ActividadScreen } from "../ActividadScreen";
 
 /**
@@ -277,5 +280,169 @@ describe("ActividadScreen", () => {
 
     expect(screen.getByTestId("actividad-loading")).toBeTruthy();
     expect(screen.queryByTestId(/^activity-row-/)).toBeNull();
+  });
+});
+
+describe("ActividadScreen — u5-app-adapter (ActivityGateway, 5 tipos y followed)", () => {
+  it("pinta los cinco tipos, pagina y navega al perfil ajeno al tocar followed", async () => {
+
+    const api = {
+      async request<T>(req: {
+        path: string;
+        query?: Record<string, string | number | null | undefined>;
+      }) {
+        if (req.path === "/users/clara") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              authorId: "u-clara",
+              displayName: "Clara Vega",
+              handle: "clara",
+              followedByMe: true,
+              opinionCount: 4,
+              followingCount: 2,
+            } as T,
+          };
+        }
+        if (req.query?.cursor === "c1") {
+          return {
+            ok: true as const,
+            status: 200,
+            value: {
+              items: [
+                {
+                  kind: "opinion_edited" as const,
+                  createdAt: NOW,
+                  subject: { opinionId: "op-2", work: { title: "Obra B" } },
+                },
+              ],
+              nextCursor: null,
+            } as T,
+          };
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            items: [
+              {
+                kind: "followed" as const,
+                createdAt: NOW,
+                subject: { authorId: "u-clara", handle: "clara", displayName: "Clara" },
+              },
+              {
+                kind: "commented" as const,
+                createdAt: NOW,
+                subject: {
+                  commentId: "cm-1",
+                  opinionId: "op-1",
+                  work: { title: "Obra A" },
+                  text: "Muy buena",
+                },
+              },
+            ],
+            nextCursor: "c1",
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const activityGateway = createActivityGateway({
+      api,
+      availability,
+      now: () => Date.parse(NOW),
+    });
+    const gateway = createContentGateway({ api, availability });
+    const net = networkDouble(true);
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+    const shell: ShellServices = {
+      network: net.shell,
+      spotify: {
+        status: "disconnected",
+        subscribe: () => () => undefined,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const session = sessionDouble({
+      status: "signedIn",
+      authorId: "demo",
+      userId: "demo",
+      handle: "demo",
+      remembered: true,
+    });
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <ActividadScreen
+              session={session}
+              activityGateway={activityGateway}
+              gateway={gateway}
+              availability={availability}
+              log={silentLogger()}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    const followedRow = await screen.findByTestId(
+      `activity-row-followed:${NOW}:u-clara`,
+    );
+    expect(
+      screen.getByTestId(`activity-row-text-followed:${NOW}:u-clara`),
+    ).toHaveTextContent("Empezaste a seguir a @clara");
+
+    const commentRow = screen.getByTestId(
+      `activity-row-opinionCommented:${NOW}:cm-1`,
+    );
+    fireEvent.press(commentRow);
+    expect(global.openOpinionDetail).toHaveBeenCalledWith({ opinionId: "op-1" });
+
+    fireEvent.press(screen.getByText("Cargar más"));
+    await screen.findByTestId(`activity-row-opinionEdited:${NOW}:op-2`);
+
+    fireEvent.press(followedRow);
+    await screen.findByTestId("perfil-follow-toggle");
+    expect(screen.getByTestId("perfil-name")).toHaveTextContent("Clara Vega");
   });
 });

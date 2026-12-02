@@ -23,6 +23,8 @@ import {
 } from "@testing-library/react-native";
 
 import type { AppLogger } from "../../../bootstrap/logger";
+import { createContentGateway } from "../../../data/content-gateway";
+import { createServiceAvailability } from "../../../data/service-availability";
 import { DetalleOpinionScreen } from "../DetalleOpinionScreen";
 import { DetalleOpinionView } from "../DetalleOpinionView";
 import type { DetalleOpinionViewProps } from "../DetalleOpinionView";
@@ -440,7 +442,7 @@ describe("useDetalleOpinion", () => {
     expect(result.current.workTitle).toBe("Bohemian Rhapsody");
     expect(result.current.workArtist).toBe("Queen");
     expect(result.current.opinion?.isOwn).toBe(true);
-    expect(result.current.average).toBe(5);
+    expect(result.current.average).toBe(4.5);
     expect(result.current.opinionCount).toBe(2);
   });
 
@@ -499,5 +501,120 @@ describe("DetalleOpinionScreen", () => {
     );
 
     expect(screen.getByTestId("detalle-opinion-loading")).toBeVisible();
+  });
+});
+
+describe("DetalleOpinionScreen — u5-app-adapter (ContentGateway)", () => {
+  it("lee GET /opinions/:id y muestra la valoración 0.5", async () => {
+
+    const api = {
+      async request<T>() {
+        return {
+          ok: true as const,
+          status: 200,
+          value: {
+            opinionId: "op-g-9",
+            work: {
+              type: "cancion" as const,
+              externalId: "w-9",
+              title: "Instant Crush",
+              artist: "Daft Punk",
+            },
+            author: {
+              authorId: "u-3",
+              displayName: "Marcos",
+              handle: "marcos",
+              followedByMe: false,
+            },
+            text: "Excelente tema.",
+            rating: 4.5,
+            createdAt: NOW,
+            updatedAt: NOW,
+            likeCount: 3,
+            commentCount: 1,
+            likedByMe: true,
+            isOwn: false,
+          } as T,
+        };
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true as const,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" } as T,
+          };
+        },
+      },
+    });
+    const backup = createContentStore({ now: NOW });
+    const gateway = createContentGateway({ api, availability, backup });
+    const net = networkDouble(true);
+    const catalog = createCatalog({
+      content: backup,
+      connectivity: net.connectivity,
+      session: null,
+      search: null,
+      resolve: null,
+    });
+    const shell: ShellServices = {
+      network: net.service,
+      spotify: {
+        status: "disconnected",
+        subscribe: () => () => undefined,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+        retry: jest.fn(),
+      },
+      comments: {
+        state: {
+          opinionId: null,
+          comments: [],
+          status: "empty",
+          failed: false,
+          maxLength: 1000,
+          counterFrom: 900,
+        },
+        subscribe: () => () => undefined,
+        open: jest.fn(),
+        close: jest.fn(),
+        retry: jest.fn(),
+        submit: jest.fn(() => false),
+      },
+    };
+    const global: GlobalServices = {
+      showSnackbar: jest.fn(),
+      setHeader: jest.fn(),
+      openWorkDetail: jest.fn(),
+      openOpinionDetail: jest.fn(),
+      openCreate: jest.fn(),
+      openEdit: jest.fn(),
+      closeCreate: jest.fn(),
+      goToTab: jest.fn(),
+    };
+
+    render(
+      <ThemeProvider scheme="light">
+        <ShellServicesContext.Provider value={shell}>
+          <GlobalServicesContext.Provider value={global}>
+            <DetalleOpinionScreen
+              opinion={{ opinionId: "op-g-9" }}
+              session={signedInSession()}
+              catalog={catalog}
+              gateway={gateway}
+              availability={availability}
+            />
+          </GlobalServicesContext.Provider>
+        </ShellServicesContext.Provider>
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId("opinion-card-op-g-9");
+    expect(screen.getByTestId("work-header-title")).toHaveTextContent(
+      "Instant Crush",
+    );
   });
 });

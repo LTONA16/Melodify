@@ -1,16 +1,7 @@
 /**
- * El contenido que ve la pantalla (NFR8.4): se suscribe a C4 y traduce la
- * suscripción a los tres estados que las vistas entienden.
- *
- * Por qué la suscripción y no una lectura suelta: C4 emite al establecerse y
- * después de cada escritura, así que el feed se entera de una opinión nueva sin que
- * nadie vuelva a preguntar (BR4.7). La primera emisión llega de forma síncrona, así
- * que el paso de `loading` a `ready` no necesita temporizadores ni un fotograma de
- * espera artificial.
- *
- * `retry` existe porque «Reintentar» es el único texto de acción de los errores
- * (BR10.4): vuelve a suscribirse desde cero, con `loading` por delante, en lugar de
- * dar por buena la suscripción que falló.
+ * El contenido que ve Inicio (NFR8.4, BR3.1–BR3.5, BR5.1): soporta tanto el
+ * modelo suscrito remoto (`ContentGateway`) con paginación por cursor y respaldo
+ * `offline`, como el almacén local síncrono (`ContentStore`).
  */
 import type {
   ContentSnapshot,
@@ -20,6 +11,13 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 
 import { logger, type AppLogger } from "../bootstrap/logger";
+import type { ContentGateway } from "../data/content-gateway";
+import type {
+  AppOpinion,
+  ResourceError,
+  ResourceSnapshot,
+  ResourceStatus,
+} from "../data/types";
 
 export type ContentStatus = "loading" | "ready" | "error";
 
@@ -30,6 +28,16 @@ export interface ContentState {
   retry: () => void;
 }
 
+export interface GatewayFeedState {
+  status: ResourceStatus;
+  opinions: AppOpinion[];
+  cursor: string | null;
+  error: ResourceError | null;
+  fromBackup: boolean;
+  retry: () => void;
+  loadMore: () => void;
+}
+
 interface Snapshot {
   status: ContentStatus;
   opinions: OpinionView[];
@@ -38,11 +46,53 @@ interface Snapshot {
 
 const LOADING: Snapshot = { status: "loading", opinions: [], revision: 0 };
 
-/**
- * El almacén llega por argumento —y no de un import— porque la instancia única la
- * construye el punto de composición (`app/src/bootstrap/instances.ts`, R-01); este
- * hook no puede crear una segunda.
- */
+const GATEWAY_LOADING: ResourceSnapshot<AppOpinion> = {
+  status: "loading",
+  items: [],
+  cursor: null,
+  error: null,
+  fromBackup: false,
+};
+
+export function useGatewayFeed(
+  viewerId: string | null,
+  gateway: ContentGateway,
+): GatewayFeedState {
+  const [snapshot, setSnapshot] = useState<ResourceSnapshot<AppOpinion>>(() =>
+    gateway.getFeedSnapshot(),
+  );
+
+  useEffect(() => {
+    if (viewerId === null) {
+      return undefined;
+    }
+
+    const unsubscribe = gateway.subscribeFeed(setSnapshot);
+    void gateway.loadFeed();
+    return unsubscribe;
+  }, [viewerId, gateway]);
+
+  const retry = useCallback(() => {
+    void gateway.loadFeed();
+  }, [gateway]);
+
+  const loadMore = useCallback(() => {
+    void gateway.loadMoreFeed();
+  }, [gateway]);
+
+  const effective = viewerId === null ? GATEWAY_LOADING : snapshot;
+
+  return {
+    status: effective.status,
+    opinions: effective.items,
+    cursor: effective.cursor,
+    error: effective.error,
+    fromBackup: effective.fromBackup,
+    retry,
+    loadMore,
+  };
+}
+
 export function useContent(
   viewerId: string | null,
   content: ContentStore,
@@ -53,16 +103,12 @@ export function useContent(
 
   useEffect(() => {
     if (viewerId === null) {
-      // Sin identidad no se suscribe: C4 respondería `422` y el error sería una
-      // mentira, porque lo que falta es la sesión, no el contenido (BR4.6).
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSnapshot(LOADING);
       return undefined;
     }
 
     let active = true;
-    // Reintentar vuelve a empezar por `loading`; la suscripción emite de forma
-    // síncrona, así que no hay fotograma de espera artificial.
     setSnapshot(LOADING);
 
     const apply = (next: ContentSnapshot): void => {

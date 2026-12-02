@@ -1,20 +1,7 @@
 /**
- * El contenedor de Inicio (BR7.1–BR7.10): reúne la identidad, el contenido, la red y
- * el catálogo, mapea las opiniones a tarjetas una sola vez por cambio real y entrega
- * a la vista todo ya resuelto. La vista no conoce C4, C5 ni la sesión; esta pantalla
- * no decide cómo se pinta nada.
- *
- * El mapeo va en un `useMemo` con clave `(opinions, revision, catalogVersion, online)`
- * (NFR8.5): cada tarjeta pide `coverFor` a C5, y eso son diez decisiones por feed. Sin
- * la clave, cualquier repintado —abrir el detalle, un cambio de red sin consecuencias—
- * volvería a preguntar por las diez portadas; con ella, solo se rehace cuando cambia
- * el contenido, el catálogo o la red, que son las tres cosas que pueden cambiar la
- * respuesta.
- *
- * Las dependencias de composición son opcionales mientras `bootstrap/instances.ts` no
- * exista (ver `screens/dependencies.ts`): sin ellas la pantalla se queda en carga —su
- * estado honesto, porque no ha recibido nada que cargar— en lugar de construir una
- * segunda instancia de C4 o C5. El paso 29 de la composición las pasa una vez.
+ * El contenedor de Inicio (BR7.1–BR7.10, WF-U5-05): conecta `ContentGateway` y
+ * `ServiceAvailability` cuando están disponibles y conserva `ContentStore` para
+ * el modo local sin servicio.
  */
 import type { AppSession } from "@melodify/app-session";
 import { useGlobalServices, useShellServices } from "@melodify/app-shell";
@@ -23,11 +10,20 @@ import type { ContentStore } from "@melodify/content-store";
 import { useMemo } from "react";
 
 import { logger, type AppLogger } from "../../bootstrap/logger";
-import { toOpinionCardModel } from "../../state/opinionCardModel";
-import { useCardActions } from "../../state/useCardActions";
+import type { ContentGateway } from "../../data/content-gateway";
+import type { ServiceAvailability } from "../../data/service-availability";
+import {
+  appOpinionToCardModel,
+  toOpinionCardModel,
+} from "../../state/opinionCardModel";
+import {
+  useCardActions,
+  useGatewayCardActions,
+} from "../../state/useCardActions";
 import { useCatalog } from "../../state/useCatalog";
-import { useContent } from "../../state/useContent";
+import { useContent, useGatewayFeed } from "../../state/useContent";
 import { useNetwork } from "../../state/useNetwork";
+import { useServiceAvailability } from "../../state/useServiceAvailability";
 import { useSpotifyConnection } from "../../state/useSpotifyConnection";
 import { useViewerId } from "../../state/useViewerId";
 import type { ScreenDependencies } from "../dependencies";
@@ -35,16 +31,21 @@ import { InicioView } from "./InicioView";
 
 export type InicioScreenProps = ScreenDependencies;
 
-/** Sin colaboradores no hay nada que hacer ni a quién llamar; la vista está en carga. */
 const NO_ACTION = () => undefined;
 
 export function InicioScreen({
   session,
   content,
   catalog,
+  gateway,
+  availability,
   log = logger,
 }: InicioScreenProps) {
-  if (session === undefined || content === undefined || catalog === undefined) {
+  if (
+    session === undefined ||
+    catalog === undefined ||
+    (gateway === undefined && content === undefined)
+  ) {
     return (
       <InicioView
         status="loading"
@@ -61,12 +62,100 @@ export function InicioScreen({
     );
   }
 
+  if (gateway !== undefined) {
+    return (
+      <InicioGatewayConnected
+        session={session}
+        gateway={gateway}
+        catalog={catalog}
+        availability={availability}
+      />
+    );
+  }
+
   return (
     <InicioConnected
       session={session}
-      content={content}
+      content={content!}
       catalog={catalog}
       log={log}
+    />
+  );
+}
+
+interface InicioGatewayConnectedProps {
+  session: AppSession;
+  gateway: ContentGateway;
+  catalog: Catalog;
+  availability?: ServiceAvailability;
+}
+
+function InicioGatewayConnected({
+  session,
+  gateway,
+  catalog,
+  availability,
+}: InicioGatewayConnectedProps) {
+  const viewerId = useViewerId(session);
+  const { status, opinions, cursor, error, retry, loadMore } = useGatewayFeed(
+    viewerId,
+    gateway,
+  );
+  const { available, retrying, retryService } =
+    useServiceAvailability(availability);
+  const online = useNetwork();
+  const catalogVersion = useCatalog(catalog);
+  const { spotify } = useShellServices();
+  const { status: spotifyStatus } = useSpotifyConnection();
+  const global = useGlobalServices();
+  const actionsFor = useGatewayCardActions(gateway, viewerId, availability);
+
+  const onSpotifyPress = () => {
+    if (spotifyStatus === null) {
+      return;
+    }
+    if (spotifyStatus === "connected") {
+      global.goToTab({ name: "perfil" });
+      return;
+    }
+    void spotify.connect();
+  };
+
+  const cards = useMemo(
+    () =>
+      opinions.map((opinion) => ({
+        opinion: appOpinionToCardModel({
+          opinion,
+          cover: catalog.coverFor(opinion.workId),
+        }),
+        isOwn: opinion.isOwn,
+        actions: actionsFor(opinion),
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [opinions, catalogVersion, online, catalog, actionsFor],
+  );
+
+  return (
+    <InicioView
+      status={status}
+      cards={cards}
+      online={online}
+      metadataError={catalog.getCoverFailure()}
+      spotifyStatus={spotifyStatus}
+      onSpotifyPress={onSpotifyPress}
+      onOpenOpinion={(opinionId) => global.openOpinionDetail({ opinionId })}
+      onRetry={retry}
+      onRetryCovers={() => catalog.retryCovers()}
+      onCreate={() => global.goToTab({ name: "crear" })}
+      serviceAvailable={available}
+      serviceRetrying={retrying}
+      onRetryService={retryService}
+      cursor={cursor}
+      loadMoreError={opinions.length > 0 ? (error?.message ?? null) : null}
+      onLoadMore={loadMore}
+      emptyTitle="Todavía no hay opiniones. Publica la primera."
+      emptyBody=""
+      emptyActionLabel="Publicar la primera opinión"
     />
   );
 }
@@ -78,11 +167,6 @@ interface InicioConnectedProps {
   log: AppLogger;
 }
 
-/**
- * Los hooks viven aquí y no en el componente de arriba para que las reglas de hooks
- * se cumplan: `InicioScreen` puede devolver una vista sin hooks, y un componente que
- * a veces los llama y a veces no rompería el orden entre renderizados.
- */
 function InicioConnected({
   session,
   content,
@@ -98,8 +182,6 @@ function InicioConnected({
   const online = useNetwork();
   const catalogVersion = useCatalog(catalog);
   const { spotify } = useShellServices();
-  // Sin primera emisión no hay chip ni conexión: pintar el estado de la cáscara
-  // aquí afirmaría `disconnected` durante la hidratación (R-07).
   const { status: spotifyStatus } = useSpotifyConnection();
   const global = useGlobalServices();
   const actionsFor = useCardActions(content, viewerId);
@@ -123,14 +205,8 @@ function InicioConnected({
           cover: catalog.coverFor(opinion.workId),
         }),
         isOwn: opinion.isOwn,
-        // El paquete de acciones se resuelve por tarjeta: la propia no ofrece me gusta
-        // ni seguir, y sin identidad llega vacío (BR14.2).
         actions: actionsFor(opinion),
       })),
-    // `revision`, `catalogVersion` y `online` son la clave del mapeo aunque no se lean
-    // en el cuerpo: las portadas se deciden con la versión del catálogo y con la red, y
-    // el mapeo solo debe rehacerse cuando alguna cambia (NFR8.5). La primera emisión
-    // del catálogo no cuenta como cambio, y `opinions` ya cambia con la revisión.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [opinions, revision, catalogVersion, online, catalog, actionsFor],
   );

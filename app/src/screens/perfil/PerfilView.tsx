@@ -1,13 +1,7 @@
 /**
- * La vista de Perfil (F10, BR9.1–BR9.9): pura.
- *
- * Identidad, contadores, tarjeta de Spotify y opiniones propias en variante
- * `compact`, de la más reciente a la más antigua. La tarjeta va tras los contadores
- * y antes de «Mis opiniones» (BR9.9). «Cerrar sesión» es un `TextButton` en tono de
- * error porque es la única acción destructiva de la pantalla (BR9.7).
- *
- * Los contadores se escriben con singular: «1 opinión · 1 siguiendo», no «1
- * opiniones».
+ * La vista de Perfil (F10, BR9.1–BR9.9, BR6.2): soporta tanto el perfil propio
+ * (identidad editable, borrado de cuenta con LFPDPPP, tarjeta de Spotify y
+ * cierre de sesión) como el perfil ajeno (solo seguir, sin controles de edición).
  */
 import type { SpotifyStatus } from "@melodify/app-shell";
 import type { OpinionCardModel } from "@melodify/design-system";
@@ -17,6 +11,8 @@ import {
   EmptyState,
   ErrorState,
   OpinionCard,
+  PrimaryButton,
+  SecondaryButton,
   Skeleton,
   SpotifyCard,
   TextButton,
@@ -26,6 +22,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { OfflineBanner } from "../../components/OfflineBanner";
 import { formatOpinionCount } from "../../components/WorkHeader";
+import type { ResourceStatus } from "../../data/types";
 import type { CardActions } from "../../state/useCardActions";
 import type { ContentStatus } from "../../state/useContent";
 
@@ -36,22 +33,16 @@ export interface PerfilAuthorView {
   followingCount: number;
 }
 
-/**
- * Una opinión propia del perfil con su paquete de acciones. En Perfil ninguna tarjeta
- * lleva me gusta ni seguir: son todas propias, así que `useCardActions` solo entrega
- * comentar y editar (BR14.2).
- */
 export interface PerfilCard {
   opinion: OpinionCardModel;
   actions: CardActions;
 }
 
 export interface PerfilViewProps {
-  status: ContentStatus;
+  status: ContentStatus | ResourceStatus;
   author: PerfilAuthorView | null;
   cards: readonly PerfilCard[];
   online: boolean;
-  /** `null` mientras la conexión con Spotify aún no ha emitido su estado. */
   spotifyStatus: SpotifyStatus | null;
   onConnectSpotify: () => void;
   onDisconnectSpotify: () => void;
@@ -61,6 +52,17 @@ export interface PerfilViewProps {
   onRetryCovers: () => void;
   onCreate: () => void;
   onSignOut: () => void;
+  isOwnProfile?: boolean;
+  showOpinionsSection?: boolean;
+  bio?: string | null;
+  followedByMe?: boolean;
+  onToggleFollow?: () => void;
+  onEditProfile?: () => void;
+  onDeleteAccount?: () => void;
+  onBack?: () => void;
+  serviceAvailable?: boolean;
+  serviceRetrying?: boolean;
+  onRetryService?: () => void;
 }
 
 function formatFollowingCount(count: number): string {
@@ -81,12 +83,35 @@ export function PerfilView({
   onRetryCovers,
   onCreate,
   onSignOut,
+  isOwnProfile = true,
+  showOpinionsSection = true,
+  bio = null,
+  followedByMe = false,
+  onToggleFollow,
+  onEditProfile,
+  onDeleteAccount,
+  onBack,
+  serviceAvailable,
+  serviceRetrying = false,
+  onRetryService,
 }: PerfilViewProps) {
   const theme = useTheme();
+  const showServiceOffline = serviceAvailable === false || serviceRetrying;
 
   return (
     <View style={styles.fill}>
-      <AppHeader title="Perfil" />
+      <AppHeader
+        title={isOwnProfile ? "Perfil" : `@${author?.handle ?? "Perfil"}`}
+        leftSlot={
+          onBack === undefined ? undefined : (
+            <TextButton
+              testID="perfil-back"
+              label="‹ Volver"
+              onPress={onBack}
+            />
+          )
+        }
+      />
 
       <ScrollView
         testID="perfil-scroll"
@@ -95,31 +120,34 @@ export function PerfilView({
           { padding: theme.space[4], gap: theme.space[4] },
         ]}
       >
-        {online ? null : <OfflineBanner onRetry={onRetryCovers} />}
+        {showServiceOffline ? (
+          <OfflineBanner
+            available={false}
+            retrying={serviceRetrying}
+            readOnly
+            onRetry={onRetryService ?? onRetry}
+          />
+        ) : online ? null : (
+          <OfflineBanner onRetry={onRetryCovers} />
+        )}
 
         {status === "loading" ? (
           <View testID="perfil-loading" style={{ gap: theme.space[3] }}>
             <Skeleton shape="header" count={1} />
             <Skeleton shape="row" count={2} />
-            <Skeleton shape="card" count={3} />
+            {showOpinionsSection ? <Skeleton shape="card" count={3} /> : null}
           </View>
-        ) : status === "error" ? (
+        ) : status === "error" || author === null ? (
           <ErrorState
             message="No pudimos cargar tu perfil."
             retryLabel="Reintentar"
-            onRetry={onRetry}
-          />
-        ) : author === null ? (
-          <ErrorState
-            message="No pudimos cargar tu perfil."
-            retryLabel="Reintentar"
-            onRetry={onRetry}
+            onRetry={onRetryService ?? onRetry}
           />
         ) : (
           <>
             <View style={[styles.identity, { gap: theme.space[3] }]}>
               <Avatar author={author} size="large" />
-              <View style={{ gap: theme.space[1] }}>
+              <View style={{ gap: theme.space[1], flex: 1 }}>
                 <Text
                   testID="perfil-name"
                   style={[theme.type.title2, { color: theme.colors.text }]}
@@ -135,6 +163,15 @@ export function PerfilView({
               </View>
             </View>
 
+            {bio !== null && bio !== "" ? (
+              <Text
+                testID="perfil-bio"
+                style={[theme.type.bodySmall, { color: theme.colors.text }]}
+              >
+                {bio}
+              </Text>
+            ) : null}
+
             <Text
               testID="perfil-counters"
               style={[theme.type.bodySmall, { color: theme.colors.textSecondary }]}
@@ -142,47 +179,84 @@ export function PerfilView({
               {`${formatOpinionCount(author.opinionCount)} · ${formatFollowingCount(author.followingCount)}`}
             </Text>
 
-            {spotifyStatus === null ? null : (
+            {!isOwnProfile && onToggleFollow !== undefined ? (
+              <PrimaryButton
+                testID="perfil-follow-toggle"
+                label={followedByMe ? "Siguiendo" : "Seguir"}
+                disabled={serviceAvailable === false}
+                onPress={onToggleFollow}
+              />
+            ) : null}
+
+            {isOwnProfile && spotifyStatus !== null ? (
               <SpotifyCard
                 status={spotifyStatus}
                 onConnect={onConnectSpotify}
                 onDisconnect={onDisconnectSpotify}
                 onRetry={onRetrySpotify}
               />
-            )}
+            ) : null}
 
-            <Text style={[theme.type.title2, { color: theme.colors.text }]}>
-              Mis opiniones
-            </Text>
-
-            {cards.length === 0 ? (
-              <EmptyState
-                title="Todavía no has publicado opiniones."
-                actionLabel="Crear opinión"
-                onAction={onCreate}
-              />
-            ) : (
-              <View style={{ gap: theme.space[3] }}>
-                {cards.map((card) => (
-                  <OpinionCard
-                    key={card.opinion.opinionId}
-                    opinion={card.opinion}
-                    variant="compact"
-                    isOwn
-                    onPress={() => onOpenOpinion(card.opinion.opinionId)}
-                    onComment={card.actions.onComment}
-                    onEdit={card.actions.onEdit}
-                  />
-                ))}
+            {isOwnProfile && onEditProfile !== undefined ? (
+              <View testID="perfil-edit-button">
+                <SecondaryButton
+                  label="Editar perfil"
+                  disabled={serviceAvailable === false}
+                  onPress={onEditProfile}
+                />
               </View>
-            )}
+            ) : null}
 
-            <TextButton
-              label="Cerrar sesión"
-              tone="danger"
-              onPress={onSignOut}
-              testID="perfil-sign-out"
-            />
+            {showOpinionsSection ? (
+              <>
+                <Text style={[theme.type.title2, { color: theme.colors.text }]}>
+                  Mis opiniones
+                </Text>
+
+                {cards.length === 0 ? (
+                  <EmptyState
+                    title="Todavía no has publicado opiniones."
+                    actionLabel="Crear opinión"
+                    onAction={onCreate}
+                  />
+                ) : (
+                  <View style={{ gap: theme.space[3] }}>
+                    {cards.map((card) => (
+                      <OpinionCard
+                        key={card.opinion.opinionId}
+                        opinion={card.opinion}
+                        variant="compact"
+                        isOwn
+                        onPress={() => onOpenOpinion(card.opinion.opinionId)}
+                        onComment={card.actions.onComment}
+                        onEdit={card.actions.onEdit}
+                      />
+                    ))}
+                  </View>
+                )}
+              </>
+            ) : null}
+
+            {isOwnProfile ? (
+              <View style={{ gap: theme.space[2] }}>
+                <TextButton
+                  label="Cerrar sesión"
+                  tone="danger"
+                  onPress={onSignOut}
+                  testID="perfil-sign-out"
+                />
+
+                {onDeleteAccount !== undefined ? (
+                  <TextButton
+                    label="Eliminar cuenta"
+                    tone="danger"
+                    disabled={serviceAvailable === false}
+                    onPress={onDeleteAccount}
+                    testID="perfil-delete-account"
+                  />
+                ) : null}
+              </View>
+            ) : null}
           </>
         )}
       </ScrollView>

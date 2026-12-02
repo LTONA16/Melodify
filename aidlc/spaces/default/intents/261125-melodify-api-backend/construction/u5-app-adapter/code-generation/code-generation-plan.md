@@ -117,42 +117,42 @@
     - Probar coalescencia de 3+ peticiones `401` simultáneas hacia 1 solo `POST /auth/refresh`, arranque `checking` (`200`, `401 -> refresh`, `unreachable -> offline` preservando tokens), `DELETE /users/me` refrescando JWT caducado, `5xx` en refresh sin perder tokens, segundo `401 -> expired` con preservación de borrador y limpieza ante cambio de `userId`.
     - Ejecutar Jest acotado sobre `packages/app-session` y `app/src/data/__tests__/`.
 
-- [ ] **Step 7: `ContentGateway` suscrito, respaldo de solo lectura en `offline` y adaptador de actividad (`Business logic` de contenido)**
+- [x] **Step 7: `ContentGateway` suscrito, respaldo de solo lectura en `offline` y adaptador de actividad (`Business logic` de contenido)**
   - **Historias / Requisitos**: US3.3, US4.3, US7.1, US7.2 — NFR3.2, NFR4.2, NFR6.1, NFR10.1 — BR3.1–BR3.7, BR4.1–BR4.6, BR5.1–BR5.7, BR6.2–BR6.6.
   - **Archivos**: `app/src/data/content-gateway.ts` (nuevo), `app/src/data/activity-gateway.ts` (nuevo), `app/src/comments/createCommentsController.ts`.
   - **Qué hacer**:
     - Implementar `ContentGateway` con colección independiente (`feed`, `works`, `opinion:<id>`, `comments`, `profile-me`, `profiles`, `followers`, `following`), paginación cursor (`limit=20`, máx `50`) deduplicando sin borrar la lista ante cursor rechazado (`422`), consumo explícito de `FollowingList` sin cursor en `GET /users/:handle/following`, comandos (`POST /opinions`, `PATCH /opinions/:id` estricto `{ rating, text }`, `PUT/DELETE /opinions/:id/like`, `POST /opinions/:id/comments` con `idempotencyKey`, `PUT/DELETE /users/:handle/follow`, `PATCH /users/me`, `DELETE /users/me`), respaldo de solo lectura desde `@melodify/content-store` cuando `ServiceAvailability === "offline"` sin mutar el respaldo ni mezclar fuentes, y propagación inmediata a todos los suscriptores tras `2xx`.
     - Implementar `activity-gateway.ts` consumiendo `GET /users/:handle/activity` (agrupación por día y respaldo `@melodify/activity` en `offline`), y adaptar `createCommentsController.ts` para consumir comentarios y envío idempotente del gateway.
 
-- [ ] **Step 8: Pruebas unitarias de `ContentGateway`, actividad y controlador de comentarios (`test-after` de Step 7)**
+- [x] **Step 8: Pruebas unitarias de `ContentGateway`, actividad y controlador de comentarios (`test-after` de Step 7)**
   - **Historias / Requisitos**: US3.3, US4.3, US7.1, US7.2 — NFR3.2, NFR4.2, NFR6.1.
   - **Archivos**: `app/src/data/__tests__/content-gateway.test.ts` (nuevo), `app/src/data/__tests__/activity-gateway.test.ts` (nuevo), `app/src/comments/__tests__/comments-controller.test.ts`.
   - **Qué hacer**:
     - Probar feed/obras/detalle/comentarios/actividad/perfil/followers/following (`FollowingList`), deduplicación en «Cargar más» + conservación de lista ante `422`, respaldo en `offline` bloqueando mutaciones y sustitución sin mezcla al volver `online`, idempotencia en comentarios (`idempotencyKey`) y propagación entre suscriptores tras me gusta/edición/publicación.
     - Ejecutar Jest acotado sobre `app/src/data/__tests__/` y `app/src/comments/__tests__/`.
 
-- [ ] **Step 9: Integración en `app/src/bootstrap/`, `AuthGate`, pantallas existentes, `ProfileEditor` y `ConfirmDeleteDialog` (`Frontend behavior`)**
+- [x] **Step 9: Integración en `app/src/bootstrap/`, `AuthGate`, pantallas existentes, `ProfileEditor` y `ConfirmDeleteDialog` (`Frontend behavior`)**
   - **Historias / Requisitos**: US3.3, US4.3, US7.1, US7.2 — NFR1.3, NFR2.1, NFR7.1, NFR10.1 — BR1.5, BR2.3–BR2.6, BR3.3, BR4.3–BR4.8, BR5.3–BR5.5, BR6.1–BR6.6.
   - **Archivos**: `app/src/bootstrap/{App.tsx,instances.ts,session.ts,comments.ts,shell-services.ts}`, `app/src/screens/dependencies.ts`, `app/src/screens/login/LoginScreen.tsx`, `app/src/components/OfflineBanner.tsx`, `app/src/screens/inicio/{InicioScreen.tsx,InicioView.tsx}`, `app/src/screens/detalle-obra/{DetalleObraScreen.tsx,useDetalleObra.ts}`, `app/src/screens/detalle-opinion/{DetalleOpinionScreen.tsx,useDetalleOpinion.ts}`, `app/src/screens/crear/{CrearScreen.tsx,useCrear.ts}`, `app/src/screens/actividad/{ActividadScreen.tsx,ActividadView.tsx,activityModel.ts}`, `app/src/screens/perfil/{PerfilScreen.tsx,PerfilView.tsx,usePerfil.ts,ProfileEditorModal.tsx,ConfirmDeleteDialog.tsx}`, `app/src/state/{useContent.ts,useCardActions.ts,useActividad.ts}`.
   - **Qué hacer**:
     - Conectar `AuthGate` en `App.tsx` (estados `checking`, `signedOut`, `expired` con banner y preservación de handle/retorno a `returnRoute`, `signedIn` con `Shell`), conectando `instances.ts`, `session.ts`, `comments.ts` y `shell-services.ts` con la disponibilidad real del servicio y Spotify PKCE intacto.
     - Cablear pantallas hacia `ContentGateway`/`DraftStore`: `LoginScreen` contra `POST /auth/login` con errores `field`; `OfflineBanner` mostrando estado `retrying`/`offline` con «Reintentar»; `Inicio`, `DetalleObra`, `DetalleOpinion` y `Crear` (incluyendo modo edición vía `PATCH /opinions/:id`, manejo de `409` ofreciendo editar, «Cargar más» y preservación de borradores); `Actividad` resolviendo clic en `followed` hacia perfil ajeno (`@handle`) y eventos de opinión hacia `DetalleOpinion`; `Perfil` integrando `ProfileEditorModal` (`PATCH /users/me`), `ConfirmDeleteDialog` (`DELETE /users/me`), contadores reales y navegación de perfil ajeno (`GET /users/:handle`), con `testID` en los controles interactivos nuevos.
 
-- [ ] **Step 10: Pruebas de pantallas y bootstrap (`test-after` de Step 9)**
+- [x] **Step 10: Pruebas de pantallas y bootstrap (`test-after` de Step 9)**
   - **Historias / Requisitos**: US3.3, US4.3, US7.1, US7.2 — NFR1.3, NFR2.1, NFR7.1, NFR8.1, NFR10.1.
   - **Archivos**: `app/src/screens/login/__tests__/login-screen.test.tsx`, `app/src/components/__tests__/offline-banner.test.tsx`, `app/src/screens/inicio/__tests__/inicio-screen.test.tsx`, `app/src/screens/crear/__tests__/crear-screen.test.tsx`, `app/src/screens/detalle-obra/__tests__/detalle-obra-screen.test.tsx`, `app/src/screens/detalle-opinion/__tests__/detalle-opinion.test.tsx`, `app/src/screens/actividad/__tests__/actividad-screen.test.tsx`, `app/src/screens/perfil/__tests__/perfil-screen.test.tsx`, `app/src/bootstrap/__tests__/app-bootstrap.test.tsx`.
   - **Qué hacer**:
     - Cubrir flujo completo en `@testing-library/react-native`: arranque `checking`, reautenticación con restauración de borrador (`DraftStore`), banner `offline` + bloqueo de escrituras + «Reintentar» sobre `/health` (`200 ok` vs `503`), mensajes de error en español bajo `field`, edición/borrado en `Perfil`, navegación `followed` en `Actividad` y estados vacío/carga/error/éxito sin red real.
     - Ejecutar la batería acotada de `u5-app-adapter` y confirmar `npm test` (`jest --coverage`) superando el umbral `>= 80%` de líneas en `app/src/**` y `packages/app-session/src/**`.
 
-- [ ] **Step 11: Verificación estática, ausencia de `console.*` y batería completa de calidad**
+- [x] **Step 11: Verificación estática, ausencia de `console.*` y batería completa de calidad**
   - **Historias / Requisitos**: NFR1.3, NFR7.1, NFR8.1.
   - **Archivos**: `app/**`, `packages/app-session/**`.
   - **Qué hacer**:
     - Confirmar cero `console.*` fuera de `app/src/bootstrap/logger.ts`.
     - Ejecutar `npm run typecheck`, `npm run lint` y `npm test` (`jest --coverage`) confirmando verde completo sin modificar umbrales ni `.github/workflows/ci.yml`.
 
-- [ ] **Step 12: Resumen de código, manifiesto de fuentes y trazabilidad**
+- [x] **Step 12: Resumen de código, manifiesto de fuentes y trazabilidad**
   - **Historias / Requisitos**: US3.3, US4.3, US7.1, US7.2 y NFR1.1–NFR10.1.
   - **Archivos**: `aidlc/spaces/default/intents/261125-melodify-api-backend/construction/u5-app-adapter/code-generation/{code-summary.md,source-manifest.json,traceability.json}`.
   - **Qué hacer**:

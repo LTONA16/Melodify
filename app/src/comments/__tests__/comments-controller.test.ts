@@ -2,18 +2,23 @@ import type { CommentView, ContentResult } from "@melodify/content-store";
 import type { CommentSheetState } from "@melodify/app-shell";
 import type { SessionView } from "@melodify/app-session";
 
+import type { ApiClient, ApiRequestInput } from "../../data/api-client";
+import { createContentGateway } from "../../data/content-gateway";
+import { createDraftStore } from "../../data/draft-store";
+import { createServiceAvailability } from "../../data/service-availability";
+import type { ApiResult } from "../../data/types";
 import {
   COMMENT_COUNTER_FROM,
+  GATEWAY_COMMENT_COUNTER_FROM,
   createCommentsController,
   type CommentsContentPort,
   type CommentsSessionPort,
 } from "../createCommentsController";
 
 /**
- * El controlador de la hoja (U3): los seis estados de la especificación —cerrada,
- * cargando, vacía, con lista, error de carga y error de envío—, más la regla que
- * los distingue: un fallo de lectura se reintenta con `retry()` y un fallo de
- * escritura con `submit()`, sin borrar lo que ya estaba leído (BR14.5).
+ * El controlador de la hoja (U3 + U5): los seis estados de la especificación,
+ * más el modo conectado a `ContentGateway` con `idempotencyKey` estable y tope
+ * de 1000 caracteres del contrato.
  */
 function commentView(
   commentId: string,
@@ -61,11 +66,9 @@ function createContentDouble() {
         value: commentView("cm-new", "Buenísima"),
       };
     }),
-    /** Lo que la próxima lectura devolverá. */
     willList(result: ContentResult<CommentView[]>): void {
       nextList = result;
     },
-    /** Lo que el próximo envío devolverá. `null` vuelve al éxito por defecto. */
     willAdd(result: ContentResult<CommentView, 201> | null): void {
       nextAdd = result;
     },
@@ -85,6 +88,8 @@ function createSessionDouble(
         listener({
           status: "signedIn",
           authorId,
+          userId: authorId,
+          handle: authorId,
           remembered: true,
         });
       }
@@ -107,7 +112,6 @@ function setup(options: { authorId?: string | null } = {}) {
   return { content, session, controller };
 }
 
-/** Recoge cada estado que el controlador publica, en orden. */
 function record(controller: ReturnType<typeof createCommentsController>): {
   states: CommentSheetState[];
   stop: () => void;
@@ -305,5 +309,184 @@ describe("createCommentsController — escribir", () => {
     expect(controller.submit("Hola")).toBe(false);
     expect(content.addComment).not.toHaveBeenCalled();
     expect(controller.state.failed).toBe(true);
+  });
+});
+
+describe("createCommentsController — modo ContentGateway e idempotencia", () => {
+  it("usa el tope de 1000, envía con idempotencyKey estable al reintentar y limpia al confirmar", async () => {
+    const requests: ApiRequestInput[] = [];
+    let failPost = true;
+    const onSubmitted = jest.fn();
+
+    const api: Pick<ApiClient, "request"> = {
+      async request<T>(input: ApiRequestInput): Promise<ApiResult<T>> {
+        requests.push(input);
+        if (input.method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            value: { items: [], nextCursor: null },
+          } as ApiResult<T>;
+        }
+        if (failPost) {
+          return {
+            ok: false,
+            kind: "server",
+            status: 500,
+            message: "Error temporal.",
+          };
+        }
+        return {
+          ok: true,
+          status: 201,
+          value: commentView("cm-real", "Comentario real"),
+        } as ApiResult<T>;
+      },
+    };
+
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" },
+          } as ApiResult<T>;
+        },
+      },
+    });
+    const drafts = createDraftStore({
+      now: () => 1700000000000,
+      random: () => "xyz",
+    });
+    drafts.activateUser("user-1");
+
+    const gateway = createContentGateway({ api, availability, drafts });
+    gateway.setViewer({ userId: "user-1", handle: "yo" });
+
+    const controller = createCommentsController({
+      gateway,
+      session: createSessionDouble("user-1"),
+      drafts,
+      onSubmitted,
+    });
+
+    expect(controller.state.maxLength).toBe(1000);
+    expect(controller.state.counterFrom).toBe(GATEWAY_COMMENT_COUNTER_FROM);
+
+    controller.open("op-4");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.status).toBe("empty");
+
+    // Primer intento falla: marca failed y guarda borrador con clave estable.
+    controller.submit("Comentario real");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.failed).toBe(true);
+    const savedDraft = drafts.readComment("user-1", "op-4");
+    expect(savedDraft?.idempotencyKey).toBeTruthy();
+
+    // Segundo intento reutiliza exactamente la misma idempotencyKey.
+    failPost = false;
+    controller.submit("Comentario real");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const posts = requests.filter((r) => r.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.body).toEqual(posts[1]?.body);
+    expect(controller.state.failed).toBe(false);
+    expect(controller.state.status).toBe("ready");
+    expect(controller.state.comments[0]?.commentId).toBe("cm-real");
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+    expect(drafts.readComment("user-1", "op-4")).toBeNull();
+  });
+
+  it("cubre retry, loadMore, error, offline sin respaldo, validación y close en modo gateway", async () => {
+    let listMode: "ok" | "error" | "offline" = "error";
+    const api: Pick<ApiClient, "request"> = {
+      async request<T>(input: ApiRequestInput): Promise<ApiResult<T>> {
+        if (listMode === "error") {
+          return {
+            ok: false,
+            kind: "server",
+            status: 500,
+            message: "Fallo.",
+          };
+        }
+        if (listMode === "offline") {
+          return {
+            ok: false,
+            kind: "unreachable",
+            status: null,
+            message: "Sin red.",
+          };
+        }
+        if (input.query?.cursor === "c1") {
+          return {
+            ok: true,
+            status: 200,
+            value: {
+              items: [commentView("cm-2", "Segundo")],
+              nextCursor: null,
+            },
+          } as ApiResult<T>;
+        }
+        return {
+          ok: true,
+          status: 200,
+          value: {
+            items: [commentView("cm-1", "Primero")],
+            nextCursor: "c1",
+          },
+        } as ApiResult<T>;
+      },
+    };
+    const availability = createServiceAvailability({
+      http: {
+        async request<T>() {
+          return {
+            ok: true,
+            status: 200,
+            value: { status: "ok", version: "1", database: "up" },
+          } as ApiResult<T>;
+        },
+      },
+    });
+    const gateway = createContentGateway({ api, availability });
+    const controller = createCommentsController({
+      gateway,
+      session: createSessionDouble("user-1"),
+    });
+
+    controller.open("op-4");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.status).toBe("error");
+
+    listMode = "offline";
+    controller.retry();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.status).toBe("error");
+
+    listMode = "ok";
+    controller.retry();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.status).toBe("ready");
+
+    controller.loadMore?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.state.comments).toHaveLength(2);
+
+    // Texto mayor a 1000 caracteres falla validación localmente.
+    expect(controller.submit("a".repeat(1001))).toBe(false);
+    expect(controller.state.failed).toBe(true);
+
+    controller.close();
+    expect(controller.state.opinionId).toBeNull();
   });
 });

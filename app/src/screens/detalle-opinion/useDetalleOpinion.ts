@@ -1,26 +1,14 @@
 /**
- * El detalle de una opinión (F8): la opinión completa y la identidad de su obra.
- *
- * Se suscribe a C4 con el `viewerId` y, en cada emisión, lee la opinión con
- * `getOpinion`. Si la obra no está en el catálogo, no se pinta un error: la cabecera
- * usa el título y el artista que la propia opinión guarda y la portada cae al bloque
- * con la inicial (BR5.2). Un `404` de la opinión sí es un error de pantalla, pero
- * **no** se registra como `CONTENT_READ_FAILED`: no hay nada roto, el identificador
- * no existe. Un almacén que lanza sí se registra (NFR9.4).
- *
- * Las dependencias llegan como argumentos, igual que en `detalle-obra`: este hook no
- * importa ninguna instancia de la composición, así que la pantalla decide cuál usa y
- * la prueba puede pasar un C4 y un C5 reales sin doblar módulos (NFR1.8).
- *
- * La media y el recuento se calculan sobre las opiniones de la obra, una vez por
- * emisión; la portada se resuelve aparte por `(workId, catalogVersion, online)`
- * (NFR8.5).
+ * El detalle de una opinión (F8, WF-U5-06): soporta lectura remota vía
+ * `ContentGateway` (`GET /opinions/:id`) y el almacén local `ContentStore`.
  */
 import type { Catalog, CoverDecision } from "@melodify/catalog";
 import type { ContentStore, OpinionView } from "@melodify/content-store";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { logger, type AppLogger } from "../../bootstrap/logger";
+import type { ContentGateway, SingleResourceSnapshot } from "../../data/content-gateway";
+import type { AppOpinion, ResourceStatus } from "../../data/types";
 import { averageRating } from "../../state/ratings";
 import { useCatalog } from "../../state/useCatalog";
 import type { ContentStatus } from "../../state/useContent";
@@ -36,8 +24,18 @@ export interface DetalleOpinionState {
   retry: () => void;
 }
 
+export interface GatewayDetalleOpinionState {
+  status: ResourceStatus;
+  opinion: AppOpinion | null;
+  workTitle: string;
+  workArtist: string;
+  average: number;
+  opinionCount: number;
+  cover: CoverDecision;
+  retry: () => void;
+}
+
 interface Snapshot {
-  /** A qué opinión y a quién mira corresponde esta foto; si no coincide, está vieja. */
   key: string;
   status: ContentStatus;
   opinion: OpinionView | null;
@@ -48,6 +46,13 @@ interface Snapshot {
 }
 
 const INITIAL_BLOCK: CoverDecision = { kind: "initialBlock", value: null };
+
+const GATEWAY_LOADING: SingleResourceSnapshot<AppOpinion> = {
+  status: "loading",
+  item: null,
+  error: null,
+  fromBackup: false,
+};
 
 function keyOf(
   opinionId: string,
@@ -69,6 +74,77 @@ function loadingSnapshot(key: string): Snapshot {
   };
 }
 
+export function useGatewayDetalleOpinion(
+  opinionId: string,
+  viewerId: string | null,
+  gateway: ContentGateway,
+  catalog: Catalog,
+  online: boolean,
+): GatewayDetalleOpinionState {
+  const [snapshot, setSnapshot] = useState<SingleResourceSnapshot<AppOpinion>>(
+    () => gateway.getOpinionSnapshot(opinionId),
+  );
+  const catalogVersion = useCatalog(catalog);
+
+  useEffect(() => {
+    if (viewerId === null) {
+      return undefined;
+    }
+
+    const unsubscribe = gateway.subscribeOpinion(opinionId, setSnapshot);
+    void gateway.loadOpinion(opinionId);
+    return unsubscribe;
+  }, [opinionId, viewerId, gateway]);
+
+  const currentSnapshot = viewerId === null ? GATEWAY_LOADING : snapshot;
+  const opinion = currentSnapshot.item;
+  const workId = opinion?.workId ?? null;
+
+  const cover = useMemo(
+    () => (workId === null ? INITIAL_BLOCK : catalog.coverFor(workId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, workId, catalogVersion, online],
+  );
+
+  const retry = useCallback(() => {
+    void gateway.loadOpinion(opinionId);
+  }, [gateway, opinionId]);
+
+  const workRef = useMemo(
+    () =>
+      opinion === null
+        ? null
+        : { type: opinion.workType, externalId: opinion.workId },
+    [opinion],
+  );
+
+  const workItems = useMemo(
+    () => (workRef === null ? [] : gateway.getWorkSnapshot(workRef).items),
+    [gateway, workRef],
+  );
+
+  const average = useMemo(() => {
+    if (opinion === null) {
+      return 0;
+    }
+    if (workItems.length > 0) {
+      return averageRating(workItems.map((item) => item.rating));
+    }
+    return opinion.rating;
+  }, [opinion, workItems]);
+
+  return {
+    status: currentSnapshot.status,
+    opinion,
+    workTitle: opinion?.workTitle ?? "",
+    workArtist: opinion?.workArtist ?? "",
+    average,
+    opinionCount: workItems.length > 0 ? workItems.length : opinion === null ? 0 : 1,
+    cover,
+    retry,
+  };
+}
+
 export function useDetalleOpinion(
   opinionId: string,
   viewerId: string | null,
@@ -86,8 +162,6 @@ export function useDetalleOpinion(
 
   useEffect(() => {
     if (viewerId === null) {
-      // Sin identidad no se lee: C4 respondería `422` y el error sería una mentira,
-      // porque lo que falta es la sesión, no la opinión (BR4.6).
       return undefined;
     }
 
@@ -104,7 +178,6 @@ export function useDetalleOpinion(
       const read = content.getOpinion({ opinionId, viewerId });
 
       if (!read.ok) {
-        // El `404` es la degradación prevista; solo el resto se diagnostica.
         if (read.code !== 404) {
           log.error("CONTENT_READ_FAILED", read.message);
         }
@@ -123,9 +196,6 @@ export function useDetalleOpinion(
           opinion,
           workTitle: work.ok ? work.value.title : opinion.workTitle,
           workArtist: work.ok ? work.value.artist : opinion.workArtist,
-          // Si el listado fallara, la media se calcula con la única valoración que
-          // sí se pudo leer: la de esta opinión. BR5.4 pide la media de la obra, y
-          // una media de un elemento es preferible a un hueco en la cabecera.
           average: averageRating(
             listed.ok ? listed.value.map((item) => item.rating) : [opinion.rating],
           ),
@@ -157,16 +227,11 @@ export function useDetalleOpinion(
     };
   }, [key, opinionId, viewerId, content, catalog, log]);
 
-  // Si la foto no es de esta opinión y esta identidad, se pinta carga: es lo que
-  // evita enseñar la opinión anterior durante un fotograma.
   const current = snapshot.key === key ? snapshot : loadingSnapshot(key);
 
   const workId = current.opinion?.workId ?? null;
   const cover = useMemo(
     () => (workId === null ? INITIAL_BLOCK : catalog.coverFor(workId)),
-    // `catalogVersion` y `online` son la clave de la decisión de portada, no una
-    // lectura: C5 recalcula con la red y avisa por `subscribe`, y sin las dos en la
-    // clave la portada se quedaría con la decisión anterior (BR5.3, NFR8.5).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [catalog, workId, catalogVersion, online],
   );
